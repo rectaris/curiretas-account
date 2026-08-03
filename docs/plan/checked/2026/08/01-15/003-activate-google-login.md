@@ -1,6 +1,6 @@
 # Activate the production Google login.
 
-status: deferred
+status: checked
 task_types:
   - planning_docs
   - product_logic
@@ -57,7 +57,6 @@ acceptance_focus:
   - production route isolation
   - browser authentication
 checked_summary_ja: Googleログインを本番環境で有効化する。
-completion_deferred_reason: Waiting for the owner to complete Google account selection and consent with a registered test user so the real callback, both sessions, reload persistence, and logout can be verified.
 
 ## Problem
 
@@ -96,7 +95,7 @@ boundaries, and verify the complete browser flow.
 - [x] Register the Google OAuth web client and platform secret.
 - [x] Review route ownership and production D1 migration state.
 - [x] Enable and deploy Google login.
-- [ ] Complete production browser validation and record evidence.
+- [x] Complete production browser validation and record evidence.
 
 ## Validation Notes
 
@@ -114,5 +113,7 @@ boundaries, and verify the complete browser flow.
 - Production desktop and 390-pixel screenshots passed without horizontal
   overflow. Headless Chrome reached Google account selection and rendered the
   generic callback-error state without account-page console exceptions.
-- Real provider consent, callback token exchange, account and tool session
-  cookies, reload persistence, and logout remain pending owner interaction.
+- The owner confirmed real Google consent, successful return to the tool,
+  session persistence after reload, and account-host logout. A post-check D1
+  aggregate contained one active Google identity, one revoked account session,
+  and one active tool session, matching the separate-audience logout contract.
