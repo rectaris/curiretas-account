@@ -45,11 +45,15 @@ external_services:
     allowed_reads:
       - account_identity
       - d1_resource_state
+      - worker_deployment_state
+      - worker_secret_names
+      - public_route_state
     allowed_writes:
       - create_production_d1
       - apply_production_d1_migrations
+      - deploy_production_worker
     write_authorization_rule: "The current approved active plan and the user's current request must explicitly authorize the exact Cloudflare resource write."
-    dry_run_or_local_validation: "Run npm run verify before creating or migrating production resources."
+    dry_run_or_local_validation: "Run npm run verify and a Wrangler deployment dry run before creating, migrating, or deploying production resources."
     unavailable_fallback: "Keep the production resource step open and continue local validation without weakening deployment gates."
   github:
     state: configured_write_capable

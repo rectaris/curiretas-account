@@ -21,8 +21,8 @@
     "ACCOUNT_ORIGIN": "https://accounts.curiretas.com",
     "TOOL_ORIGIN": "https://curiretas.com",
     "GOOGLE_REDIRECT_URI": "https://accounts.curiretas.com/auth/google/callback",
-    "GOOGLE_CLIENT_ID": "",
-    "GOOGLE_LOGIN_ENABLED": "false"
+    "GOOGLE_CLIENT_ID": "537130532682-jfp7mnl31q1kfi5970cqlve4rb9j33h4.apps.googleusercontent.com",
+    "GOOGLE_LOGIN_ENABLED": "true"
   },
   "secrets": {
     "required": ["GOOGLE_CLIENT_SECRET"]

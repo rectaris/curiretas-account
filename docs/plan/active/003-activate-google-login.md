@@ -1,6 +1,6 @@
 # Activate the production Google login.
 
-status: deferred
+status: in_progress
 task_types:
   - planning_docs
   - product_logic
@@ -10,7 +10,7 @@ task_types:
   - japanese_prose
 review_class: C
 human_design_required: yes
-human_approval_status: pending
+human_approval_status: approved
 write_scope:
   - README.md
   - wrangler.jsonc
@@ -20,8 +20,9 @@ write_scope:
   - docs/agent/PROJECT_AUTHENTICATION.md
   - docs/agent/PROJECT_ENVIRONMENT.md
   - docs/agent/PROJECT_UI_DESIGN.md
+  - docs/agent/external-services.yaml
   - docs/plan/plan.md
-  - docs/plan/backlog/003-activate-google-login.md
+  - docs/plan/active/003-activate-google-login.md
 context_files:
   - none
 required_specs:
@@ -56,13 +57,12 @@ acceptance_focus:
   - production route isolation
   - browser authentication
 checked_summary_ja: Googleログインを本番環境で有効化する。
-completion_deferred_reason: Waiting for the owner to create a Google OAuth web client and supply its Client ID and Client Secret through approved channels.
 
 ## Problem
 
-The implementation is fail-closed and the production infrastructure can be
-prepared without credentials. Google login cannot be activated or tested
-against the real provider until the owner creates the OAuth client.
+The owner created the Google OAuth client and uploaded its secret with an
+initial fail-closed Worker deployment. The committed client id and enable flag
+remain empty and false, so Google login must now be activated and verified.
 
 ## Goal
 
@@ -73,8 +73,9 @@ boundaries, and verify the complete browser flow.
 ## Implementation Instructions
 
 1. Register a Google OAuth web client with the exact production callback URI.
-2. Set the non-secret client id in Wrangler configuration and enter the client
-   secret using `wrangler secret put` without placing it on a command line.
+2. Set the non-secret client id in Wrangler configuration. Preserve the
+   already-uploaded `GOOGLE_CLIENT_SECRET`; never read it or place it on a
+   command line.
 3. Confirm the root-zone route ownership and apply pending D1 migrations.
 4. Enable Google login and deploy only after a dry run and configuration review.
 5. Run desktop and mobile browser checks for login, callback, both sessions,
@@ -90,8 +91,8 @@ boundaries, and verify the complete browser flow.
 
 ## Tasks
 
-- [ ] Register the Google OAuth web client and platform secret.
-- [ ] Review route ownership and production D1 migration state.
+- [x] Register the Google OAuth web client and platform secret.
+- [x] Review route ownership and production D1 migration state.
 - [ ] Enable and deploy Google login.
 - [ ] Complete production browser validation and record evidence.
 
