@@ -1,6 +1,6 @@
 # Activate the production Google login.
 
-status: in_progress
+status: deferred
 task_types:
   - planning_docs
   - product_logic
@@ -57,12 +57,14 @@ acceptance_focus:
   - production route isolation
   - browser authentication
 checked_summary_ja: Googleログインを本番環境で有効化する。
+completion_deferred_reason: Waiting for the owner to complete Google account selection and consent with a registered test user so the real callback, both sessions, reload persistence, and logout can be verified.
 
 ## Problem
 
-The owner created the Google OAuth client and uploaded its secret with an
-initial fail-closed Worker deployment. The committed client id and enable flag
-remain empty and false, so Google login must now be activated and verified.
+The production Worker now has the Google client id, enable flag, and preserved
+Cloudflare secret. Automated production checks pass through the Google account
+selection boundary; completing consent requires the owner's registered test
+user.
 
 ## Goal
 
@@ -93,7 +95,24 @@ boundaries, and verify the complete browser flow.
 
 - [x] Register the Google OAuth web client and platform secret.
 - [x] Review route ownership and production D1 migration state.
-- [ ] Enable and deploy Google login.
+- [x] Enable and deploy Google login.
 - [ ] Complete production browser validation and record evidence.
 
 ## Validation Notes
+
+- `npm run verify`, static security checks, plan lint, and change-aware
+  validation passed before deployment; 11 Workers-runtime tests passed.
+- Production D1 has no pending migration. The existing portal, tool root, and
+  timeline returned HTTP 200 before and after route activation checks.
+- Worker version `cbb9cbe2-b536-4b69-8ded-f99fc8ac90be` is deployed with the
+  account custom domain and `/auth/*` route. Cloudflare lists the required
+  `GOOGLE_CLIENT_SECRET` binding without exposing its value.
+- Both public configuration endpoints report Google enabled. The authorization
+  redirect uses the expected Google origin, callback URI, `openid profile`,
+  state, nonce, and S256 PKCE. An external return target is rejected with HTTP
+  400 and no redirect.
+- Production desktop and 390-pixel screenshots passed without horizontal
+  overflow. Headless Chrome reached Google account selection and rendered the
+  generic callback-error state without account-page console exceptions.
+- Real provider consent, callback token exchange, account and tool session
+  cookies, reload persistence, and logout remain pending owner interaction.

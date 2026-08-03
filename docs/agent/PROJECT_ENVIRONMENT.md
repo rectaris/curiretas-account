@@ -24,8 +24,8 @@
 
 - `workers_dev` and preview URLs remain disabled.
 - The production targets are the `accounts.curiretas.com` custom domain and the
-  more-specific `curiretas.com/auth/*` route. Both are staged in Wrangler
-  configuration, but staging does not authorize deployment.
+  more-specific `curiretas.com/auth/*` route. Both routes are active on the
+  production `curiretas-account` Worker.
 - Production and development D1 databases must be distinct before remote deployment.
 - OAuth secrets must use Cloudflare secrets and must never appear in config, logs, source, tests, or documentation.
 - Do not deploy either public route until the exact Google redirect URI is
@@ -34,6 +34,8 @@
   confirms that the root Worker still owns all non-`/auth/*` paths.
 - Keep `workers_dev` and preview URLs disabled so authentication is available
   only through approved public hosts.
+- Google login remains limited to Google Cloud test users while the OAuth app's
+  publishing status is Testing.
 
 ## Validation
 

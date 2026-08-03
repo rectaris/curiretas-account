@@ -4,7 +4,7 @@ Curiretasの公開サービスで共有するアカウントとログインセ�
 
 現在は、Googleログインと、`accounts.curiretas.com`から
 `curiretas.com/gakumastool/`へログイン状態を安全に引き渡す基盤まで実装しています。
-本番ログインはGoogle CloudのOAuthクライアントを登録するまで無効です。
+Googleログインは公開環境で有効ですが、Google CloudがTesting状態の間は登録済みテストユーザーだけが利用できます。
 
 ## 現在の範囲
 
@@ -18,7 +18,8 @@ Curiretasの公開サービスで共有するアカウントとログインセ�
 - 1回だけ利用できるコードによるツール側へのログイン引き渡し
 - ログイン状態を確認する日本語画面
 
-パスワード、メール認証、Discord連携、権限、投稿承認、アプリデータ同期はまだ含みません。公開中のツールはログインせずに利用できます。
+パスワード、メール認証、Discord連携、権限、投稿承認、アプリデータ同期はまだ含みません。
+公開中のツールはログインせずに利用できます。
 
 ## ローカル開発
 
@@ -42,7 +43,8 @@ Googleログインをローカルで試す場合は、Google CloudにWebアプ�
 - Googleコールバック：`https://accounts.curiretas.com/auth/google/callback`
 - ツール側認証API：`https://curiretas.com/auth/*`
 
-これらのURLはWrangler設定に登録した公開先です。Google Client IDとClient Secretが登録され、リモートD1のマイグレーションと公開前確認が完了するまではデプロイしません。
+これらのURLにはCloudflare Workerをデプロイしています。
+Google CloudがTesting状態の間は、登録済みテストユーザーで動作確認します。
 
 ## 検証
 
@@ -58,7 +60,8 @@ python3 scripts/lint-plan-docs.py
 
 OAuth Client Secretや本番資格情報はリポジトリへ保存しません。
 
-ローカル秘密情報にはGit管理外の`.dev.vars`を使用し、本番秘密情報はCloudflareのsecret storeからWorkerへ渡します。
+ローカル秘密情報にはGit管理外の`.dev.vars`を使用します。
+本番秘密情報はCloudflareのsecret storeからWorkerへ渡します。
 
 ## エージェントワークフロー
 
