@@ -1,6 +1,6 @@
 # Build the Google OIDC account foundation.
 
-status: in_progress
+status: checked
 task_types:
   - planning_docs
   - product_logic
@@ -119,17 +119,32 @@ the credential activation boundary.
 
 ## Tasks
 
-- [ ] Update the durable authentication, environment, UI, and operator docs.
-- [ ] Add the OIDC dependency, migration, configuration contract, and generated
+- [x] Update the durable authentication, environment, UI, and operator docs.
+- [x] Add the OIDC dependency, migration, configuration contract, and generated
       binding types.
-- [ ] Implement OAuth attempts, Google callback validation, identity linking,
+- [x] Implement OAuth attempts, Google callback validation, identity linking,
       audience-specific sessions, and one-time tool-host handoffs.
-- [ ] Update the account UI for Google availability and authentication errors.
-- [ ] Add and pass focused Workers-runtime and browser tests.
-- [ ] Create permitted GitHub and Cloudflare resources and record the remaining
+- [x] Update the account UI for Google availability and authentication errors.
+- [x] Add and pass focused Workers-runtime and browser tests.
+- [x] Create permitted GitHub and Cloudflare resources and record the remaining
       Google Cloud activation steps in a backlog plan.
-- [ ] Run all required validation and record the results.
+- [x] Run all required validation and record the results.
 
 ## Validation Notes
 
-Pending implementation.
+- `npm run verify` passed generated binding checks, TypeScript, ESLint, 11
+  Workers-runtime tests, local D1 migrations, the Vite build, and a Wrangler
+  deployment dry run.
+- `python3 scripts/security-static-check.py` and `npm audit --omit=dev` passed
+  with no reported vulnerability.
+- `python3 scripts/validate-changes.py --all`, plan manifest checks, plan lint,
+  external-service policy checks, and `git diff --check` passed.
+- Headless Chrome checks passed at 1280 x 800 and 390 x 844 without horizontal
+  overflow. A Chrome DevTools Protocol smoke run passed anonymous display,
+  development login, reload persistence, logout, and browser error checks.
+- Production D1 `curiretas-accounts-prod` was created in APAC and migrations
+  `0001_accounts.sql` and `0002_google_oidc.sql` were applied; Wrangler reported
+  no pending remote migration afterward.
+- Public GitHub repository `rectaris/curiretas-account` was created and `main`
+  was pushed. Public routes are staged in `wrangler.jsonc` but no Worker was
+  deployed because the owner has not supplied Google credentials.

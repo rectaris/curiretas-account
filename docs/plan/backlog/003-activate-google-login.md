@@ -67,8 +67,8 @@ against the real provider until the owner creates the OAuth client.
 ## Goal
 
 Register the approved Google client, add its configuration without exposing the
-secret, migrate production data, deploy the two route boundaries, and verify the
-complete browser flow.
+secret, confirm production migrations remain current, deploy the two route
+boundaries, and verify the complete browser flow.
 
 ## Implementation Instructions
 
