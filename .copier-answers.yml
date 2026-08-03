@@ -1,0 +1,14 @@
+# Changes here will be overwritten by Copier.
+_commit: v0.5.0
+_src_path: ../temp_project
+ci_autofix_mode: disabled
+codex_hooks_mode: install_templates
+graph_memory_mode: disabled
+linear_sync_mode: disabled
+mcp_policy_mode: disabled
+primary_language: typescript
+project_name: Curiretas Account
+project_purpose: Build and maintain shared Curiretas accounts, authentication sessions,
+    and authorization contracts.
+project_slug: curiretas-account
+skillspector_mode: disabled

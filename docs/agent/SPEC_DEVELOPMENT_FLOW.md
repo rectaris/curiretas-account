@@ -1,0 +1,39 @@
+# Development Flow
+
+This workflow is generated for `Curiretas Account`.
+
+## Startup
+
+1. Read `AGENTS.md`.
+2. Read `docs/agent/spec-index.yaml`.
+3. Select every route needed to cover the task without unrelated reads.
+4. Union their `required` docs, add matching `conditional` docs, and read that set with `default_reads` before editing.
+5. Check `docs/plan/plan.md`.
+6. Treat checked archives as history; search an index before opening full archive files when possible.
+7. Do not load raw agent logs by default. Use run manifests, search, targeted excerpts, or context compression only when the route or task requires log evidence.
+
+## Implementation
+
+- Keep changes scoped to the task.
+- Prefer existing project patterns.
+- Separate product logic, UI, data, and process changes when practical.
+- Move mechanically checkable rules into scripts, tests, type checks, or linters.
+- Escalate ambiguous high-impact changes before editing.
+- Treat Copier-managed workflow files as shared template surface; avoid local-only edits unless the repository intentionally diverges.
+- Preserve explicit contracts for public APIs, generated artifacts, runtime data paths, and integration boundaries.
+- Keep README files human-facing; move reusable agent policy into `docs/agent/SPEC_*.md`.
+- Keep `.agent-logs/` and `.agent-artifacts/` local-only. Use `docs/plan` for durable summaries and links to relevant run ids, not for raw log bodies.
+- Read normative instructions directly. Do not compress `AGENTS.md`, `docs/agent/`, validation policy, or security policy.
+
+## Review Classes
+
+- Class A: local or mechanical work.
+- Class B: semantic implementation work.
+- Class C: directional architecture, product, story, frame, or philosophy. Requires explicit approval.
+
+## Completion
+
+- Complete active work by archiving the active plan to `docs/plan/checked/` with the generated plan lifecycle scripts.
+- Record validation, unresolved risks, and deferred work in the checked record.
+- Do not use deferred-completion fields for finished work.
+- If raw logs support the completion record, reference the run id and manifest path instead of copying raw log content into `docs/plan`.

@@ -1,0 +1,159 @@
+:root {
+  color: #2c2928;
+  background: #fff7f2;
+  font-family:
+    Inter, "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+  font-synthesis: none;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  background:
+    radial-gradient(circle at 15% 12%, rgb(255 169 148 / 26%), transparent 32rem),
+    linear-gradient(145deg, #fffaf6 0%, #fff0e8 100%);
+}
+
+button {
+  font: inherit;
+}
+
+.page-shell {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 32px 20px;
+}
+
+.account-card {
+  width: min(100%, 560px);
+  padding: clamp(28px, 6vw, 52px);
+  border: 1px solid #ecd5cc;
+  border-radius: 28px;
+  background: rgb(255 255 255 / 88%);
+  box-shadow: 0 24px 70px rgb(102 52 34 / 12%);
+}
+
+.eyebrow {
+  margin: 0 0 10px;
+  color: #b0442e;
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+
+h1 {
+  margin: 0;
+  font-size: clamp(2rem, 8vw, 3.4rem);
+  line-height: 1.05;
+  letter-spacing: -0.04em;
+}
+
+.lead {
+  margin: 20px 0 28px;
+  color: #665b57;
+  line-height: 1.8;
+}
+
+.session-panel {
+  min-height: 108px;
+  padding: 22px;
+  border: 1px solid #eddbd3;
+  border-radius: 18px;
+  background: #fffaf7;
+}
+
+.status-label {
+  margin: 0;
+  color: #7b6b65;
+  font-size: 0.9rem;
+}
+
+.display-name {
+  margin: 8px 0 0;
+  font-size: 1.5rem;
+  font-weight: 750;
+}
+
+.primary-button,
+.secondary-button {
+  width: 100%;
+  margin-top: 18px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  cursor: pointer;
+  font-weight: 750;
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.primary-button {
+  border: 1px solid #a83f2b;
+  color: #fff;
+  background: #b94a33;
+  box-shadow: 0 8px 20px rgb(185 74 51 / 22%);
+}
+
+.secondary-button {
+  border: 1px solid #d7b8ad;
+  color: #7d392b;
+  background: #fff;
+}
+
+.primary-button:hover,
+.secondary-button:hover {
+  transform: translateY(-1px);
+}
+
+.primary-button:focus-visible,
+.secondary-button:focus-visible {
+  outline: 3px solid #2d6cdf;
+  outline-offset: 3px;
+}
+
+.primary-button:disabled,
+.secondary-button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.environment-note,
+.error-message {
+  margin: 18px 0 0;
+  color: #786b66;
+  font-size: 0.85rem;
+  line-height: 1.7;
+}
+
+.error-message {
+  color: #9b2c22;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 480px) {
+  .page-shell {
+    align-items: start;
+    padding: 16px 12px;
+  }
+
+  .account-card {
+    padding: 28px 22px;
+    border-radius: 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .primary-button,
+  .secondary-button {
+    transition: none;
+  }
+}

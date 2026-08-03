@@ -1,0 +1,32 @@
+{
+  "name": "curiretas-account",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npm run build:web && wrangler dev --var ENVIRONMENT:development",
+    "build:web": "tsc -p tsconfig.web.json --noEmit && vite build",
+    "types": "wrangler types worker-configuration.d.ts --env-interface Env --include-runtime false --strict-vars false",
+    "check:types": "npm run types -- --check && tsc -p tsconfig.worker.json --noEmit && tsc -p tsconfig.node.json --noEmit && tsc -p tests/tsconfig.json --noEmit",
+    "typecheck": "npm run check:types",
+    "lint": "eslint .",
+    "pretest": "npm run build:web",
+    "test": "vitest run",
+    "db:migrate:local": "wrangler d1 migrations apply curiretas-accounts-local --local",
+    "build": "npm run build:web && wrangler deploy --dry-run --outdir .wrangler-build",
+    "verify": "npm run check:types && npm run lint && npm run test && npm run db:migrate:local && npm run build"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.20.1",
+    "@cloudflare/workers-types": "^5.20260801.1",
+    "@eslint/js": "^9.39.4",
+    "@types/node": "^24.12.2",
+    "eslint": "^9.39.4",
+    "globals": "^17.4.0",
+    "typescript": "~6.0.2",
+    "typescript-eslint": "^8.58.0",
+    "vite": "^8.2.0",
+    "vitest": "^4.1.10",
+    "wrangler": "^4.118.0"
+  }
+}
