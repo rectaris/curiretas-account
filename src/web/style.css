@@ -94,10 +94,13 @@ h1 {
 }
 
 .primary-button {
+  display: block;
   border: 1px solid #a83f2b;
   color: #fff;
   background: #b94a33;
   box-shadow: 0 8px 20px rgb(185 74 51 / 22%);
+  text-align: center;
+  text-decoration: none;
 }
 
 .secondary-button {

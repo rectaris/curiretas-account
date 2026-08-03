@@ -2,7 +2,9 @@
 
 Curiretasの公開サービスで共有するアカウントとログインセッションを管理するプロジェクトです。
 
-現在は、外部ログイン提供者や本番Cloudflare資源を必要としないローカルMVPを実装しています。
+現在は、Googleログインと、`accounts.curiretas.com`から
+`curiretas.com/gakumastool/`へログイン状態を安全に引き渡す基盤まで実装しています。
+本番ログインはGoogle CloudのOAuthクライアントを登録するまで無効です。
 
 ## 現在の範囲
 
@@ -11,9 +13,12 @@ Curiretasの公開サービスで共有するアカウントとログインセ�
 - 推測困難なセッショントークンとハッシュ保存
 - HttpOnly Cookieによるセッション維持
 - ループバック環境だけで利用できる開発用ログイン
+- Google OpenID Connectの認可コードフロー
+- ホストごとに分離した30日間のログインセッション
+- 1回だけ利用できるコードによるツール側へのログイン引き渡し
 - ログイン状態を確認する日本語画面
 
-パスワード、メール認証、実OAuth、権限、投稿承認、アプリデータ同期、本番公開はまだ含みません。
+パスワード、メール認証、Discord連携、権限、投稿承認、アプリデータ同期はまだ含みません。公開中のツールはログインせずに利用できます。
 
 ## ローカル開発
 
@@ -28,6 +33,16 @@ npm run dev
 `http://localhost:8787/`を開くと、ローカル開発用アカウントでログインできます。
 
 開発用ログインは`ENVIRONMENT=development`かつループバックホストの場合だけ有効です。
+
+Googleログインをローカルで試す場合は、Google CloudにWebアプリケーション用OAuthクライアントを登録し、リダイレクトURIを実際のローカルURLに合わせます。Client SecretはGit管理外の`.dev.vars`に保存し、リポジトリへ記載しません。
+
+## 本番URL
+
+- アカウント画面：`https://accounts.curiretas.com/`
+- Googleコールバック：`https://accounts.curiretas.com/auth/google/callback`
+- ツール側認証API：`https://curiretas.com/auth/*`
+
+これらのURLはWrangler設定に登録した公開先です。Google Client IDとClient Secretが登録され、リモートD1のマイグレーションと公開前確認が完了するまではデプロイしません。
 
 ## 検証
 

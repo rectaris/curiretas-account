@@ -1,3 +1,4 @@
 # Active Plan
 
-No active development items.
+id	path	status
+002	docs/plan/active/002-google-oidc-foundation.md	in_progress

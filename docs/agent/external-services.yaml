@@ -37,3 +37,31 @@ external_services:
     write_authorization_rule: ""
     dry_run_or_local_validation: ""
     unavailable_fallback: "Use repository files, checked plans, validation output, and Git history as the source of truth."
+  cloudflare:
+    state: configured_write_capable
+    connection: "Wrangler CLI"
+    authentication: platform
+    credential_reference: "vault:wrangler-cli-session"
+    allowed_reads:
+      - account_identity
+      - d1_resource_state
+    allowed_writes:
+      - create_production_d1
+      - apply_production_d1_migrations
+    write_authorization_rule: "The current approved active plan and the user's current request must explicitly authorize the exact Cloudflare resource write."
+    dry_run_or_local_validation: "Run npm run verify before creating or migrating production resources."
+    unavailable_fallback: "Keep the production resource step open and continue local validation without weakening deployment gates."
+  github:
+    state: configured_write_capable
+    connection: "GitHub CLI"
+    authentication: platform
+    credential_reference: "vault:gh-cli-session"
+    allowed_reads:
+      - repository_existence
+      - authenticated_identity
+    allowed_writes:
+      - create_public_repository
+      - push_curiretas_account_history
+    write_authorization_rule: "The current approved active plan and the user's current request must explicitly authorize the exact repository creation or push."
+    dry_run_or_local_validation: "Run all active-plan validation and inspect the staged commit before repository creation or push."
+    unavailable_fallback: "Keep the local Git repository and report the external publication blocker."

@@ -6,8 +6,26 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "preview_urls": false,
+  "routes": [
+    {
+      "pattern": "accounts.curiretas.com",
+      "custom_domain": true
+    },
+    {
+      "pattern": "curiretas.com/auth/*",
+      "zone_name": "curiretas.com"
+    }
+  ],
   "vars": {
-    "ENVIRONMENT": "production"
+    "ENVIRONMENT": "production",
+    "ACCOUNT_ORIGIN": "https://accounts.curiretas.com",
+    "TOOL_ORIGIN": "https://curiretas.com",
+    "GOOGLE_REDIRECT_URI": "https://accounts.curiretas.com/auth/google/callback",
+    "GOOGLE_CLIENT_ID": "",
+    "GOOGLE_LOGIN_ENABLED": "false"
+  },
+  "secrets": {
+    "required": ["GOOGLE_CLIENT_SECRET"]
   },
   "assets": {
     "directory": "./dist",
@@ -18,8 +36,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "curiretas-accounts-local",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_name": "curiretas-accounts-prod",
+      "database_id": "0250630d-d186-4b89-8cab-64ec9f241d2c",
       "migrations_dir": "./migrations"
     }
   ],

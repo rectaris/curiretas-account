@@ -1,0 +1,147 @@
+export type OAuthLoginAttempt = {
+  codeVerifier: string;
+  nonce: string;
+  returnPath: string;
+};
+
+type OAuthLoginAttemptRow = {
+  code_verifier: string;
+  nonce: string;
+  return_path: string;
+};
+
+export type LoginHandoff = {
+  userId: string;
+  returnPath: string;
+};
+
+type LoginHandoffRow = {
+  user_id: string;
+  return_path: string;
+};
+
+export const deleteExpiredLoginArtifacts = async (
+  db: D1Database,
+  now: number,
+): Promise<void> => {
+  await db.batch([
+    db
+      .prepare("DELETE FROM oauth_login_attempts WHERE expires_at <= ?1")
+      .bind(now),
+    db.prepare("DELETE FROM login_handoffs WHERE expires_at <= ?1").bind(now),
+  ]);
+};
+
+export const createOAuthLoginAttempt = async (
+  db: D1Database,
+  input: {
+    stateHash: string;
+    codeVerifier: string;
+    nonce: string;
+    returnPath: string;
+    now: number;
+    expiresAt: number;
+  },
+): Promise<void> => {
+  await db
+    .prepare(
+      `INSERT INTO oauth_login_attempts
+         (state_hash, code_verifier, nonce, return_path, created_at,
+          expires_at, consumed_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)`,
+    )
+    .bind(
+      input.stateHash,
+      input.codeVerifier,
+      input.nonce,
+      input.returnPath,
+      input.now,
+      input.expiresAt,
+    )
+    .run();
+};
+
+export const consumeOAuthLoginAttempt = async (
+  db: D1Database,
+  stateHash: string,
+  now: number,
+): Promise<OAuthLoginAttempt | null> => {
+  const row = await db
+    .prepare(
+      `UPDATE oauth_login_attempts
+       SET consumed_at = ?2
+       WHERE state_hash = ?1
+         AND consumed_at IS NULL
+         AND expires_at > ?2
+       RETURNING code_verifier, nonce, return_path`,
+    )
+    .bind(stateHash, now)
+    .first<OAuthLoginAttemptRow>();
+  return row
+    ? {
+        codeVerifier: row.code_verifier,
+        nonce: row.nonce,
+        returnPath: row.return_path,
+      }
+    : null;
+};
+
+export const createAccountSessionAndHandoff = async (
+  db: D1Database,
+  input: {
+    sessionTokenHash: string;
+    handoffCodeHash: string;
+    userId: string;
+    returnPath: string;
+    now: number;
+    sessionExpiresAt: number;
+    handoffExpiresAt: number;
+  },
+): Promise<void> => {
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO sessions
+           (token_hash, user_id, created_at, expires_at, revoked_at, audience)
+         VALUES (?1, ?2, ?3, ?4, NULL, 'accounts')`,
+      )
+      .bind(
+        input.sessionTokenHash,
+        input.userId,
+        input.now,
+        input.sessionExpiresAt,
+      ),
+    db
+      .prepare(
+        `INSERT INTO login_handoffs
+           (code_hash, user_id, return_path, created_at, expires_at, consumed_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, NULL)`,
+      )
+      .bind(
+        input.handoffCodeHash,
+        input.userId,
+        input.returnPath,
+        input.now,
+        input.handoffExpiresAt,
+      ),
+  ]);
+};
+
+export const consumeLoginHandoff = async (
+  db: D1Database,
+  codeHash: string,
+  now: number,
+): Promise<LoginHandoff | null> => {
+  const row = await db
+    .prepare(
+      `UPDATE login_handoffs
+       SET consumed_at = ?2
+       WHERE code_hash = ?1
+         AND consumed_at IS NULL
+         AND expires_at > ?2
+       RETURNING user_id, return_path`,
+    )
+    .bind(codeHash, now)
+    .first<LoginHandoffRow>();
+  return row ? { userId: row.user_id, returnPath: row.return_path } : null;
+};

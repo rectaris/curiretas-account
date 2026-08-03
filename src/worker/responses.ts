@@ -32,6 +32,20 @@ export const textNoStore = (body: string, status: number): Response => {
   return withSecurityHeaders(response);
 };
 
+export const redirectNoStore = (
+  location: string | URL,
+  status: 302 | 303 = 303,
+): Response =>
+  withSecurityHeaders(
+    new Response(null, {
+      status,
+      headers: {
+        "Cache-Control": "no-store",
+        Location: location.toString(),
+      },
+    }),
+  );
+
 export const isSameOriginMutation = (request: Request): boolean => {
   const origin = request.headers.get("Origin");
   if (!origin) return false;

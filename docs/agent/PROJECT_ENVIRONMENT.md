@@ -10,18 +10,30 @@
 
 ## Local Data
 
-- The local D1 database name is `curiretas-accounts-local`.
-- Migrations live in `migrations/` and are applied with `npm run db:migrate:local`.
+- The production D1 binding in `wrangler.jsonc` targets
+  `curiretas-accounts-prod`. Local commands use `wrangler.dev.jsonc`, the
+  `curiretas-accounts-local` placeholder binding, and Wrangler's isolated local
+  storage.
+- Migrations live in `migrations/` and are applied to local storage with
+  `npm run db:migrate:local`.
 - `.wrangler/`, `.dev.vars*`, `.env*`, build outputs, dependencies, and coverage are untracked.
-- The all-zero D1 id in `wrangler.jsonc` is a non-secret local placeholder and must be replaced only as part of an approved remote-resource plan.
+- Tests use an isolated D1 database and a test-only Google secret value. Tests
+  must not read an operator's real Google secret from the process environment.
 
 ## Deployment Boundary
 
 - `workers_dev` and preview URLs remain disabled.
-- No route is configured in the local MVP.
-- Future public targets are `accounts.curiretas.com/*` and `curiretas.com/auth/*`, but activating either route requires a separate approved plan.
+- The production targets are the `accounts.curiretas.com` custom domain and the
+  more-specific `curiretas.com/auth/*` route. Both are staged in Wrangler
+  configuration, but staging does not authorize deployment.
 - Production and development D1 databases must be distinct before remote deployment.
 - OAuth secrets must use Cloudflare secrets and must never appear in config, logs, source, tests, or documentation.
+- Do not deploy either public route until the exact Google redirect URI is
+  registered, `GOOGLE_CLIENT_ID` is set, `GOOGLE_CLIENT_SECRET` exists in the
+  Cloudflare secret store, remote migrations pass, and a route-boundary review
+  confirms that the root Worker still owns all non-`/auth/*` paths.
+- Keep `workers_dev` and preview URLs disabled so authentication is available
+  only through approved public hosts.
 
 ## Validation
 

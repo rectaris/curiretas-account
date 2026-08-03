@@ -1,5 +1,8 @@
+import type { SessionAudience } from "./config";
+
 const SESSION_TOKEN_BYTES = 32;
 const DEVELOPMENT_SESSION_SECONDS = 8 * 60 * 60;
+const PRODUCTION_SESSION_SECONDS = 30 * 24 * 60 * 60;
 const textEncoder = new TextEncoder();
 
 const bytesToBase64Url = (bytes: Uint8Array): string => {
@@ -36,32 +39,44 @@ export const hashSessionToken = async (token: string): Promise<string> => {
   return bytesToHex(new Uint8Array(digest));
 };
 
-export const getSessionCookieName = (environment: string): string =>
-  environment === "production"
-    ? "__Host-curiretas_session"
-    : "curiretas_session";
+export const getSessionCookieName = (
+  environment: string,
+  audience: SessionAudience,
+): string => {
+  const prefix = environment === "production" ? "__Host-" : "";
+  return `${prefix}curiretas_${audience}_session`;
+};
 
 export const createSessionCookie = (
   environment: string,
+  audience: SessionAudience,
   token: string,
 ): string => {
   const secure = environment === "production" ? "; Secure" : "";
-  return `${getSessionCookieName(environment)}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${DEVELOPMENT_SESSION_SECONDS}${secure}`;
+  const maxAge =
+    environment === "production"
+      ? PRODUCTION_SESSION_SECONDS
+      : DEVELOPMENT_SESSION_SECONDS;
+  return `${getSessionCookieName(environment, audience)}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
 };
 
-export const createExpiredSessionCookie = (environment: string): string => {
+export const createExpiredSessionCookie = (
+  environment: string,
+  audience: SessionAudience,
+): string => {
   const secure = environment === "production" ? "; Secure" : "";
-  return `${getSessionCookieName(environment)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
+  return `${getSessionCookieName(environment, audience)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
 };
 
 export const readSessionToken = (
   request: Request,
   environment: string,
+  audience: SessionAudience,
 ): string | null => {
   const cookieHeader = request.headers.get("Cookie");
   if (!cookieHeader) return null;
 
-  const cookieName = getSessionCookieName(environment);
+  const cookieName = getSessionCookieName(environment, audience);
   for (const segment of cookieHeader.split(";")) {
     const separatorIndex = segment.indexOf("=");
     if (separatorIndex < 0) continue;
@@ -75,3 +90,10 @@ export const readSessionToken = (
 
 export const getDevelopmentSessionExpiry = (now: number): number =>
   now + DEVELOPMENT_SESSION_SECONDS * 1000;
+
+export const getSessionExpiry = (now: number, environment: string): number =>
+  now +
+  (environment === "production"
+    ? PRODUCTION_SESSION_SECONDS
+    : DEVELOPMENT_SESSION_SECONDS) *
+    1000;

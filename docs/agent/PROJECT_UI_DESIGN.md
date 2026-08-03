@@ -14,6 +14,10 @@
 - Never place tokens, provider subjects, internal user ids, or security diagnostics in visible UI.
 - Show the development login only on loopback hosts.
 - Respect reduced-motion preferences.
+- Show Google login only when every required runtime setting exists. If login is
+  disabled, explain that public tools remain usable without an account.
+- Report a failed Google callback with a generic retry message and remove the
+  error marker from the address bar without exposing provider details.
 
 ## Visual Validation
 
