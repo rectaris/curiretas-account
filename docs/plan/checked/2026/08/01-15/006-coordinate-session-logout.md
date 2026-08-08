@@ -1,6 +1,6 @@
 # Coordinate account and application logout.
 
-status: in_progress
+status: checked
 task_types:
   - planning_docs
   - product_logic
@@ -118,7 +118,7 @@ operations or sessions on other devices.
 - [x] Revoke only the authenticated session group and clean stale cookies.
 - [x] Add grouped, isolated, legacy, and security regression tests.
 - [x] Update authentication and operator documentation.
-- [ ] Validate, migrate, deploy, and verify production behavior.
+- [x] Validate, migrate, deploy, and verify production behavior.
 
 ## Validation Notes
 
@@ -131,3 +131,27 @@ operations or sessions on other devices.
   old-Worker insert compatibility.
 - Static security, plan lint, plan format, structure, change-aware, and
   whitespace checks passed before the production preflight.
+- The production D1 Time Travel bookmark before migration 0004 was
+  `00000037-00000000-000050c1-01adf3b30e8dc6f6a99e6cb12bf79ced`.
+- Production migration 0004 completed all six commands. Existing sessions and
+  handoffs had no null group ids after backfill. While the old Worker was still
+  deployed, both Google and Discord authorization attempts continued to return
+  valid redirects with state values.
+- Wrangler deployed Worker version
+  `f76eb764-d807-4959-86aa-db6614dacfb4` to the existing account custom domain
+  and tool authentication route without changing assets, bindings, or public
+  paths.
+- Production checks confirmed invalid account and tool cookies return an
+  anonymous no-store response and are expired, cross-origin logout returns 403
+  without a cookie mutation, and same-origin logout expires the local cookie.
+- The account and tool roots remain HTTP 200, the zone root remains outside the
+  Worker at HTTP 404, and Google and Discord authorization redirects remain
+  available.
+- The latest Cloudflare Workers guidance and published Workers types were
+  reviewed. The implementation keeps request state local, awaits D1 operations,
+  uses the D1 binding and Web Crypto, and introduces no secret or hand-written
+  binding type.
+- Production grouped revocation was not exercised against an existing user
+  because doing so would intentionally end that user's sessions. Isolated
+  Workers-runtime tests cover the same D1 and request behavior in both logout
+  directions.
