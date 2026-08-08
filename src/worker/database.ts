@@ -47,6 +47,7 @@ const DEVELOPMENT_USER: AccountUser = {
 export const createDevelopmentSession = async (
   db: D1Database,
   tokenHash: string,
+  sessionGroupId: string,
   now: number,
   expiresAt: number,
 ): Promise<AccountUser> => {
@@ -75,10 +76,11 @@ export const createDevelopmentSession = async (
     db
       .prepare(
         `INSERT INTO sessions
-           (token_hash, user_id, created_at, expires_at, revoked_at, audience)
-         VALUES (?1, ?2, ?3, ?4, NULL, 'accounts')`,
+           (token_hash, user_id, created_at, expires_at, revoked_at, audience,
+            session_group_id)
+         VALUES (?1, ?2, ?3, ?4, NULL, 'accounts', ?5)`,
       )
-      .bind(tokenHash, DEVELOPMENT_USER.id, now, expiresAt),
+      .bind(tokenHash, DEVELOPMENT_USER.id, now, expiresAt, sessionGroupId),
   ]);
 
   return DEVELOPMENT_USER;
@@ -129,7 +131,7 @@ export const listLinkedProviders = async (
   });
 };
 
-export const revokeSession = async (
+export const revokeSessionGroup = async (
   db: D1Database,
   tokenHash: string,
   audience: SessionAudience,
@@ -138,12 +140,29 @@ export const revokeSession = async (
   await db
     .prepare(
       `UPDATE sessions
-       SET revoked_at = ?2
-       WHERE token_hash = ?1
-         AND audience = ?3
-         AND revoked_at IS NULL`,
+       SET revoked_at = ?3
+       WHERE sessions.revoked_at IS NULL
+         AND EXISTS (
+           SELECT 1
+           FROM sessions AS current_session
+           WHERE current_session.token_hash = ?1
+             AND current_session.audience = ?2
+             AND current_session.revoked_at IS NULL
+             AND current_session.expires_at > ?3
+             AND current_session.user_id = sessions.user_id
+             AND (
+               (
+                 current_session.session_group_id IS NOT NULL
+                 AND sessions.session_group_id =
+                   current_session.session_group_id
+               ) OR (
+                 current_session.session_group_id IS NULL
+                 AND sessions.token_hash = current_session.token_hash
+               )
+             )
+         )`,
     )
-    .bind(tokenHash, now, audience)
+    .bind(tokenHash, audience, now)
     .run();
 };
 
@@ -152,16 +171,18 @@ export const createSession = async (
   tokenHash: string,
   userId: string,
   audience: SessionAudience,
+  sessionGroupId: string,
   now: number,
   expiresAt: number,
 ): Promise<void> => {
   await db
     .prepare(
       `INSERT INTO sessions
-         (token_hash, user_id, created_at, expires_at, revoked_at, audience)
-       VALUES (?1, ?2, ?3, ?4, NULL, ?5)`,
+         (token_hash, user_id, created_at, expires_at, revoked_at, audience,
+          session_group_id)
+       VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6)`,
     )
-    .bind(tokenHash, userId, now, expiresAt, audience)
+    .bind(tokenHash, userId, now, expiresAt, audience, sessionGroupId)
     .run();
 };
 

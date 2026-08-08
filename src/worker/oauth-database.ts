@@ -23,11 +23,13 @@ type OAuthLoginAttemptRow = {
 export type LoginHandoff = {
   userId: string;
   returnPath: string;
+  sessionGroupId: string | null;
 };
 
 type LoginHandoffRow = {
   user_id: string;
   return_path: string;
+  session_group_id: string | null;
 };
 
 export const deleteExpiredLoginArtifacts = async (
@@ -116,6 +118,7 @@ export const createAccountSessionAndHandoff = async (
     sessionTokenHash: string;
     handoffCodeHash: string;
     userId: string;
+    sessionGroupId: string;
     returnPath: string;
     now: number;
     sessionExpiresAt: number;
@@ -126,20 +129,23 @@ export const createAccountSessionAndHandoff = async (
     db
       .prepare(
         `INSERT INTO sessions
-           (token_hash, user_id, created_at, expires_at, revoked_at, audience)
-         VALUES (?1, ?2, ?3, ?4, NULL, 'accounts')`,
+           (token_hash, user_id, created_at, expires_at, revoked_at, audience,
+            session_group_id)
+         VALUES (?1, ?2, ?3, ?4, NULL, 'accounts', ?5)`,
       )
       .bind(
         input.sessionTokenHash,
         input.userId,
         input.now,
         input.sessionExpiresAt,
+        input.sessionGroupId,
       ),
     db
       .prepare(
         `INSERT INTO login_handoffs
-           (code_hash, user_id, return_path, created_at, expires_at, consumed_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, NULL)`,
+           (code_hash, user_id, return_path, created_at, expires_at, consumed_at,
+            session_group_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6)`,
       )
       .bind(
         input.handoffCodeHash,
@@ -147,6 +153,7 @@ export const createAccountSessionAndHandoff = async (
         input.returnPath,
         input.now,
         input.handoffExpiresAt,
+        input.sessionGroupId,
       ),
   ]);
 };
@@ -163,9 +170,15 @@ export const consumeLoginHandoff = async (
        WHERE code_hash = ?1
          AND consumed_at IS NULL
          AND expires_at > ?2
-       RETURNING user_id, return_path`,
+       RETURNING user_id, return_path, session_group_id`,
     )
     .bind(codeHash, now)
     .first<LoginHandoffRow>();
-  return row ? { userId: row.user_id, returnPath: row.return_path } : null;
+  return row
+    ? {
+        userId: row.user_id,
+        returnPath: row.return_path,
+        sessionGroupId: row.session_group_id,
+      }
+    : null;
 };

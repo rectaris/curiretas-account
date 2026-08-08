@@ -194,6 +194,26 @@ describe("Google OIDC and cross-host handoff", () => {
     );
     const toolCookie = readCookie(completionResponse);
     expect(toolCookie).toMatch(/^__Host-curiretas_gakumastool_session=/u);
+    const accountToken = accountCookie.slice(accountCookie.indexOf("=") + 1);
+    const toolToken = toolCookie.slice(toolCookie.indexOf("=") + 1);
+    const sessionGroups = await env.DB.prepare(
+      `SELECT audience, session_group_id
+       FROM sessions
+       WHERE token_hash IN (?1, ?2)
+       ORDER BY audience`,
+    )
+      .bind(
+        await hashSessionToken(accountToken),
+        await hashSessionToken(toolToken),
+      )
+      .all<{ audience: string; session_group_id: string | null }>();
+    expect(sessionGroups.results).toHaveLength(2);
+    expect(sessionGroups.results[0]?.session_group_id).toMatch(
+      /^[A-Za-z0-9_-]{43}$/u,
+    );
+    expect(sessionGroups.results[1]?.session_group_id).toBe(
+      sessionGroups.results[0]?.session_group_id,
+    );
 
     const replayedCompletion = await worker.fetch(
       new IncomingRequest(completionLocation),
@@ -254,6 +274,19 @@ describe("Google OIDC and cross-host handoff", () => {
     expect(logoutResponse.status).toBe(200);
     expect(logoutResponse.headers.get("Set-Cookie")).not.toContain(
       "curiretas_last_login_provider",
+    );
+
+    const toolAfterAccountLogout = await worker.fetch(
+      new IncomingRequest("https://curiretas.com/auth/session", {
+        headers: { Cookie: toolCookie },
+      }),
+      oauthEnv,
+    );
+    expect(await toolAfterAccountLogout.json()).toEqual({
+      authenticated: false,
+    });
+    expect(toolAfterAccountLogout.headers.get("Set-Cookie")).toContain(
+      "Max-Age=0",
     );
 
     const identityCount = await env.DB.prepare(
@@ -710,5 +743,239 @@ describe("multi-provider login and account linking", () => {
       oauthEnv,
     );
     expect(unlinkOnlyIdentity.status).toBe(409);
+  });
+});
+
+describe("coordinated session logout", () => {
+  it("revokes the paired account session without revoking a separate login", async () => {
+    const worker = createAccountWorker();
+    const now = Date.now();
+    const userId = `logout-user-${crypto.randomUUID()}`;
+    const otherUserId = `other-logout-user-${crypto.randomUUID()}`;
+    const accountTokenA = `account-a-${crypto.randomUUID()}`;
+    const toolTokenA = `tool-a-${crypto.randomUUID()}`;
+    const accountTokenB = `account-b-${crypto.randomUUID()}`;
+    const toolTokenB = `tool-b-${crypto.randomUUID()}`;
+    const otherUserToken = `other-user-${crypto.randomUUID()}`;
+    const groupA = `group-a-${crypto.randomUUID()}`;
+    const groupB = `group-b-${crypto.randomUUID()}`;
+    const expiresAt = now + 60_000;
+
+    await env.DB.batch([
+      env.DB
+        .prepare(
+          `INSERT INTO users
+             (id, display_name, status, created_at, updated_at,
+              last_login_provider)
+           VALUES (?1, 'Logout User', 'active', ?2, ?2, 'google')`,
+        )
+        .bind(userId, now),
+      env.DB
+        .prepare(
+          `INSERT INTO users
+             (id, display_name, status, created_at, updated_at)
+           VALUES (?1, 'Other Logout User', 'active', ?2, ?2)`,
+        )
+        .bind(otherUserId, now),
+      env.DB
+        .prepare(
+          `INSERT INTO external_identities
+             (provider, provider_subject, user_id, created_at)
+           VALUES ('google', ?1, ?2, ?3)`,
+        )
+        .bind(`logout-subject-${crypto.randomUUID()}`, userId, now),
+      env.DB
+        .prepare(
+          `INSERT INTO sessions
+             (token_hash, user_id, created_at, expires_at, revoked_at,
+              audience, session_group_id)
+           VALUES (?1, ?5, ?6, ?7, NULL, 'accounts', ?9),
+                  (?2, ?5, ?6, ?7, NULL, 'gakumastool', ?9),
+                  (?3, ?5, ?6, ?7, NULL, 'accounts', ?8),
+                  (?4, ?5, ?6, ?7, NULL, 'gakumastool', ?8)`,
+        )
+        .bind(
+          await hashSessionToken(accountTokenA),
+          await hashSessionToken(toolTokenA),
+          await hashSessionToken(accountTokenB),
+          await hashSessionToken(toolTokenB),
+          userId,
+          now,
+          expiresAt,
+          groupB,
+          groupA,
+        ),
+      env.DB
+        .prepare(
+          `INSERT INTO sessions
+             (token_hash, user_id, created_at, expires_at, revoked_at,
+              audience, session_group_id)
+           VALUES (?1, ?2, ?3, ?4, NULL, 'accounts', ?5)`,
+        )
+        .bind(
+          await hashSessionToken(otherUserToken),
+          otherUserId,
+          now,
+          expiresAt,
+          groupA,
+        ),
+    ]);
+
+    const crossOriginLogout = await worker.fetch(
+      new IncomingRequest("https://curiretas.com/auth/logout", {
+        method: "POST",
+        headers: {
+          Cookie: `__Host-curiretas_gakumastool_session=${toolTokenA}`,
+          Origin: "https://attacker.example",
+        },
+      }),
+      oauthEnv,
+    );
+    expect(crossOriginLogout.status).toBe(403);
+
+    const logoutResponse = await worker.fetch(
+      new IncomingRequest("https://curiretas.com/auth/logout", {
+        method: "POST",
+        headers: {
+          Cookie: `__Host-curiretas_gakumastool_session=${toolTokenA}`,
+          Origin: "https://curiretas.com",
+        },
+      }),
+      oauthEnv,
+    );
+    expect(logoutResponse.status).toBe(200);
+
+    const pairedAccount = await worker.fetch(
+      new IncomingRequest("https://accounts.curiretas.com/auth/session", {
+        headers: {
+          Cookie: `__Host-curiretas_accounts_session=${accountTokenA}`,
+        },
+      }),
+      oauthEnv,
+    );
+    expect(await pairedAccount.json()).toEqual({ authenticated: false });
+    expect(pairedAccount.headers.get("Set-Cookie")).toContain("Max-Age=0");
+
+    for (const [origin, cookie] of [
+      [
+        "https://accounts.curiretas.com",
+        `__Host-curiretas_accounts_session=${accountTokenB}`,
+      ],
+      [
+        "https://curiretas.com",
+        `__Host-curiretas_gakumastool_session=${toolTokenB}`,
+      ],
+    ] as const) {
+      const separateSession = await worker.fetch(
+        new IncomingRequest(`${origin}/auth/session`, {
+          headers: { Cookie: cookie },
+        }),
+        oauthEnv,
+      );
+      expect(await separateSession.json()).toMatchObject({
+        authenticated: true,
+        user: { id: userId },
+      });
+    }
+
+    const otherUserSession = await env.DB.prepare(
+      `SELECT revoked_at
+       FROM sessions
+       WHERE token_hash = ?1`,
+    )
+      .bind(await hashSessionToken(otherUserToken))
+      .first<{ revoked_at: number | null }>();
+    expect(otherUserSession?.revoked_at).toBeNull();
+  });
+
+  it("keeps old Worker inserts compatible and limits a null group to itself", async () => {
+    const worker = createAccountWorker();
+    const now = Date.now();
+    const userId = `legacy-logout-user-${crypto.randomUUID()}`;
+    const currentToken = `legacy-current-${crypto.randomUUID()}`;
+    const otherToken = `legacy-other-${crypto.randomUUID()}`;
+    const handoffCode = `legacy-handoff-${crypto.randomUUID()}`;
+
+    await env.DB.batch([
+      env.DB
+        .prepare(
+          `INSERT INTO users
+             (id, display_name, status, created_at, updated_at)
+           VALUES (?1, 'Legacy Logout User', 'active', ?2, ?2)`,
+        )
+        .bind(userId, now),
+      env.DB
+        .prepare(
+          `INSERT INTO sessions
+             (token_hash, user_id, created_at, expires_at, revoked_at, audience)
+           VALUES (?1, ?3, ?4, ?5, NULL, 'accounts'),
+                  (?2, ?3, ?4, ?5, NULL, 'accounts')`,
+        )
+        .bind(
+          await hashSessionToken(currentToken),
+          await hashSessionToken(otherToken),
+          userId,
+          now,
+          now + 60_000,
+        ),
+      env.DB
+        .prepare(
+          `INSERT INTO login_handoffs
+             (code_hash, user_id, return_path, created_at, expires_at,
+              consumed_at)
+           VALUES (?1, ?2, '/gakumastool/', ?3, ?4, NULL)`,
+        )
+        .bind(
+          await hashSessionToken(handoffCode),
+          userId,
+          now,
+          now + 60_000,
+        ),
+    ]);
+
+    const logoutResponse = await worker.fetch(
+      new IncomingRequest("https://accounts.curiretas.com/auth/logout", {
+        method: "POST",
+        headers: {
+          Cookie: `__Host-curiretas_accounts_session=${currentToken}`,
+          Origin: "https://accounts.curiretas.com",
+        },
+      }),
+      oauthEnv,
+    );
+    expect(logoutResponse.status).toBe(200);
+
+    const legacyRows = await env.DB.prepare(
+      `SELECT token_hash, revoked_at
+       FROM sessions
+       WHERE user_id = ?1 AND audience = 'accounts'`,
+    )
+      .bind(userId)
+      .all<{ token_hash: string; revoked_at: number | null }>();
+    const revokedByHash = new Map(
+      legacyRows.results.map((row) => [row.token_hash, row.revoked_at]),
+    );
+    expect(revokedByHash.get(await hashSessionToken(currentToken))).not.toBeNull();
+    expect(revokedByHash.get(await hashSessionToken(otherToken))).toBeNull();
+
+    const completionResponse = await worker.fetch(
+      new IncomingRequest(
+        `https://curiretas.com/auth/complete?code=${encodeURIComponent(handoffCode)}`,
+      ),
+      oauthEnv,
+    );
+    expect(completionResponse.status).toBe(303);
+    const legacyToolCookie = readCookie(completionResponse);
+    const legacyToolToken = legacyToolCookie.slice(
+      legacyToolCookie.indexOf("=") + 1,
+    );
+    const newToolSession = await env.DB.prepare(
+      `SELECT session_group_id
+       FROM sessions
+       WHERE token_hash = ?1`,
+    )
+      .bind(await hashSessionToken(legacyToolToken))
+      .first<{ session_group_id: string | null }>();
+    expect(newToolSession?.session_group_id).toMatch(/^[A-Za-z0-9_-]{43}$/u);
   });
 });

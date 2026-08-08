@@ -5,7 +5,7 @@ import {
   findOrCreateExternalIdentityUser,
   linkExternalIdentity,
   listLinkedProviders,
-  revokeSession,
+  revokeSessionGroup,
   unlinkExternalIdentity,
   type AccountUser,
 } from "./database";
@@ -120,9 +120,11 @@ const handleDevelopmentLogin = async (
 
   const now = Date.now();
   const token = createSessionToken();
+  const sessionGroupId = createSessionToken();
   await createDevelopmentSession(
     env.DB,
     await hashSessionToken(token),
+    sessionGroupId,
     now,
     getDevelopmentSessionExpiry(now),
   );
@@ -267,6 +269,7 @@ const completeProviderLogin = async (
   );
   const accountSessionToken = createSessionToken();
   const handoffCode = createSessionToken();
+  const sessionGroupId = createSessionToken();
   const [accountSessionTokenHash, handoffCodeHash] = await Promise.all([
     hashSessionToken(accountSessionToken),
     hashSessionToken(handoffCode),
@@ -275,6 +278,7 @@ const completeProviderLogin = async (
     sessionTokenHash: accountSessionTokenHash,
     handoffCodeHash,
     userId: user.id,
+    sessionGroupId,
     returnPath,
     now,
     sessionExpiresAt: getSessionExpiry(now, env.ENVIRONMENT),
@@ -455,6 +459,7 @@ const handleLoginCompletion = async (
     await hashSessionToken(token),
     handoff.userId,
     "gakumastool",
+    handoff.sessionGroupId ?? createSessionToken(),
     now,
     getSessionExpiry(now, env.ENVIRONMENT),
   );
@@ -486,7 +491,14 @@ const handleSession = async (
     audience,
     Date.now(),
   );
-  if (!user) return jsonNoStore({ authenticated: false });
+  if (!user) {
+    const response = jsonNoStore({ authenticated: false });
+    response.headers.append(
+      "Set-Cookie",
+      createExpiredSessionCookie(env.ENVIRONMENT, audience),
+    );
+    return response;
+  }
 
   return jsonNoStore({
     authenticated: true,
@@ -511,7 +523,7 @@ const handleLogout = async (
 
   const token = readSessionToken(request, env.ENVIRONMENT, audience);
   if (token) {
-    await revokeSession(
+    await revokeSessionGroup(
       env.DB,
       await hashSessionToken(token),
       audience,

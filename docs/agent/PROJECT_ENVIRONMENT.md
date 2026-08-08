@@ -16,6 +16,9 @@
   storage.
 - Migrations live in `migrations/` and are applied to local storage with
   `npm run db:migrate:local`.
+- Session-group migrations must remain compatible with the previously deployed
+  Worker so production D1 can be migrated before the new Worker receives
+  traffic.
 - `.wrangler/`, `.dev.vars*`, `.env*`, build outputs, dependencies, and coverage are untracked.
 - Tests use an isolated D1 database and test-only Google and Discord secret
   values. Tests must not read an operator's real provider secrets from the
