@@ -1,6 +1,7 @@
 # Activate production Discord login.
 
-status: in_progress
+status: deferred
+completion_deferred_reason: Waiting for the owner to complete Discord authorization with a real account and confirm the post-login account, session, and anonymous login-button marker behavior.
 task_types:
   - planning_docs
   - product_logic
@@ -119,7 +120,7 @@ owner's real-account confirmation.
 - [x] Confirm secret and route prerequisites without exposing credentials.
 - [x] Apply the production migration and deploy the Worker.
 - [x] Complete automated public checks through the Discord authorization page.
-- [ ] Move the previous-login marker to the anonymous provider login buttons.
+- [x] Move the previous-login marker to the anonymous provider login buttons.
 - [ ] Record the owner's real Discord login confirmation.
 
 ## Validation Notes
@@ -155,3 +156,21 @@ owner's real-account confirmation.
   buttons render without horizontal overflow, no account-page runtime error or
   failed same-origin request occurred, and navigation reached the Discord
   origin. A real Discord account was not used by automation.
+- `npm run verify` passed after the login-button marker change with 18
+  Workers-runtime tests. The tests confirm successful Google and Discord logins
+  set an allowlisted one-year preference cookie, logout retains it, linking and
+  failed callbacks do not update it, and invalid or disabled provider values are
+  ignored. Static security, plan, formatting, and whitespace checks also passed.
+- Wrangler deployed the marker change as Worker version
+  `e34a76cd-471f-4fcd-861c-1b85c99ed4db` without changing public routes or
+  bindings.
+- Production configuration checks confirmed no cookie returns a null marker,
+  Google and Discord cookies return their respective enabled provider, and an
+  invalid cookie value returns a null marker.
+- Production Headless Chrome checks at 1280 x 800 and 390 x 844 confirmed the
+  marker appears only inside the remembered provider's login button. The badge
+  remains inside the button without horizontal overflow, runtime errors, or
+  failed same-origin requests.
+- Existing browsers have no preference cookie until their first successful
+  Google or Discord login after this deployment. The owner must complete that
+  login and then log out to confirm the naturally created marker.
