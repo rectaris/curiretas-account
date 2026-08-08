@@ -1,6 +1,6 @@
 # Add multi-provider account linking and Discord login.
 
-status: in_progress
+status: checked
 task_types:
   - planning_docs
   - product_logic

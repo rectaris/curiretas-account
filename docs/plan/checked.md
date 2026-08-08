@@ -4,3 +4,4 @@ id	path
 001	docs/plan/checked/2026/08/01-15/001-account-mvp.md
 002	docs/plan/checked/2026/08/01-15/002-google-oidc-foundation.md
 003	docs/plan/checked/2026/08/01-15/003-activate-google-login.md
+004	docs/plan/checked/2026/08/01-15/004-multi-provider-auth.md
