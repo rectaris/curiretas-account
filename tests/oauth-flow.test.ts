@@ -38,6 +38,14 @@ const readCookie = (response: Response): string => {
   return cookie;
 };
 
+const readNamedCookie = (response: Response, name: string): string => {
+  const setCookie = response.headers.get("Set-Cookie");
+  if (!setCookie) throw new Error(`Expected ${name} cookie.`);
+  const match = new RegExp(`(?:^|, )(${name}=[^;]+)`, "u").exec(setCookie);
+  if (!match?.[1]) throw new Error(`Expected ${name} cookie.`);
+  return match[1];
+};
+
 const createFakeProvider = () => {
   const exchangedStates: string[] = [];
   const provider: GoogleIdentityProvider = {
@@ -139,7 +147,17 @@ describe("Google OIDC and cross-host handoff", () => {
     expect(callbackResponse.status).toBe(303);
     expect(fake.exchangedStates).toEqual([state]);
     const accountCookie = readCookie(callbackResponse);
+    const lastLoginProviderCookie = readNamedCookie(
+      callbackResponse,
+      "__Host-curiretas_last_login_provider",
+    );
     expect(accountCookie).toMatch(/^__Host-curiretas_accounts_session=/u);
+    expect(lastLoginProviderCookie).toBe(
+      "__Host-curiretas_last_login_provider=google",
+    );
+    expect(callbackResponse.headers.get("Set-Cookie")).toMatch(
+      /__Host-curiretas_last_login_provider=google; Path=\/; HttpOnly; SameSite=Lax; Max-Age=31536000; Secure/u,
+    );
     expect(callbackResponse.headers.get("Set-Cookie")).toContain("Secure");
     expect(callbackResponse.headers.get("Set-Cookie")).toContain(
       "Max-Age=2592000",
@@ -154,6 +172,7 @@ describe("Google OIDC and cross-host handoff", () => {
       "https://accounts.curiretas.com/?account_notice=login-failed",
     );
     expect(fake.exchangedStates).toEqual([state]);
+    expect(replayedCallback.headers.has("Set-Cookie")).toBe(false);
 
     const completionLocation = callbackResponse.headers.get("Location");
     if (!completionLocation) throw new Error("Expected handoff redirect.");
@@ -211,6 +230,31 @@ describe("Google OIDC and cross-host handoff", () => {
       oauthEnv,
     );
     expect(await wrongAudience.json()).toEqual({ authenticated: false });
+
+    const configResponse = await worker.fetch(
+      new IncomingRequest("https://accounts.curiretas.com/auth/config", {
+        headers: { Cookie: lastLoginProviderCookie },
+      }),
+      oauthEnv,
+    );
+    expect(await configResponse.json()).toMatchObject({
+      lastLoginProvider: "google",
+    });
+
+    const logoutResponse = await worker.fetch(
+      new IncomingRequest("https://accounts.curiretas.com/auth/logout", {
+        method: "POST",
+        headers: {
+          Cookie: `${accountCookie}; ${lastLoginProviderCookie}`,
+          Origin: "https://accounts.curiretas.com",
+        },
+      }),
+      oauthEnv,
+    );
+    expect(logoutResponse.status).toBe(200);
+    expect(logoutResponse.headers.get("Set-Cookie")).not.toContain(
+      "curiretas_last_login_provider",
+    );
 
     const identityCount = await env.DB.prepare(
       `SELECT COUNT(*) AS count
@@ -283,6 +327,34 @@ describe("Google OIDC and cross-host handoff", () => {
     expect(await configResponse.json()).toEqual({
       google: { enabled: false, loginUrl: null },
       discord: { enabled: false, loginUrl: null },
+      lastLoginProvider: null,
+    });
+  });
+
+  it("ignores invalid or disabled previous-login cookie values", async () => {
+    const worker = createAccountWorker();
+    const invalidResponse = await worker.fetch(
+      new IncomingRequest("https://accounts.curiretas.com/auth/config", {
+        headers: {
+          Cookie: "__Host-curiretas_last_login_provider=unexpected",
+        },
+      }),
+      oauthEnv,
+    );
+    expect(await invalidResponse.json()).toMatchObject({
+      lastLoginProvider: null,
+    });
+
+    const disabledResponse = await worker.fetch(
+      new IncomingRequest("https://accounts.curiretas.com/auth/config", {
+        headers: {
+          Cookie: "__Host-curiretas_last_login_provider=discord",
+        },
+      }),
+      { ...oauthEnv, DISCORD_LOGIN_ENABLED: "false" },
+    );
+    expect(await disabledResponse.json()).toMatchObject({
+      lastLoginProvider: null,
     });
   });
 
@@ -457,6 +529,12 @@ describe("multi-provider login and account linking", () => {
       oauthEnv,
     );
     expect(callbackResponse.status).toBe(303);
+    expect(
+      readNamedCookie(
+        callbackResponse,
+        "__Host-curiretas_last_login_provider",
+      ),
+    ).toBe("__Host-curiretas_last_login_provider=discord");
     const accountCookie = readCookie(callbackResponse);
 
     const sessionResponse = await worker.fetch(
@@ -557,6 +635,7 @@ describe("multi-provider login and account linking", () => {
     expect(linkedResponse.headers.get("Location")).toBe(
       "https://accounts.curiretas.com/?account_notice=linked",
     );
+    expect(linkedResponse.headers.has("Set-Cookie")).toBe(false);
 
     const linkedSession = await worker.fetch(
       new IncomingRequest("https://accounts.curiretas.com/auth/session", {

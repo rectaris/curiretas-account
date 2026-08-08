@@ -17,9 +17,11 @@
 - Show each provider login or link action only when every required runtime
   setting exists. If every login provider is disabled, explain that public tools
   remain usable without an account.
-- List linked providers without provider subjects, mark the provider from the
-  most recent successful login as `前回ログイン`, and disable removal when only
-  one external identity remains.
+- List linked providers without provider subjects, and disable removal when
+  only one external identity remains.
+- On the anonymous login screen, mark the provider most recently used for a
+  successful external login in that browser as `前回ログイン`. Do not change the
+  marker after linking, failed authorization, or logout.
 - Report failed provider callbacks and links with generic retry messages and
   remove result markers from the address bar without exposing account or
   provider-identity details.

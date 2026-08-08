@@ -103,7 +103,11 @@ h2 {
 }
 
 .primary-button {
-  display: block;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   border: 1px solid #a83f2b;
   color: #fff;
   background: #b94a33;
@@ -202,13 +206,18 @@ h2 {
   font-size: 0.8rem;
 }
 
-.last-login-badge {
+.login-history-badge {
   padding: 3px 7px;
   border-radius: 999px;
   color: #7d392b;
-  background: #fbe3d8;
+  background: #fff5f0;
   font-size: 0.72rem;
   font-weight: 750;
+}
+
+.discord-button .login-history-badge {
+  color: #3e49b2;
+  background: #f2f3ff;
 }
 
 .provider-action {

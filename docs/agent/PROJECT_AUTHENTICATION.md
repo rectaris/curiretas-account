@@ -44,6 +44,10 @@ This file defines the project-owned authentication and session boundary.
 - Record the provider from a successful session-creating external login as the
   account's last login provider. Linking alone does not change it, and unlinking
   that provider clears it.
+- After a successful session-creating external login, store only that provider
+  name in a one-year, host-only, HttpOnly, SameSite=Lax browser cookie. Retain
+  this preference on logout, do not update it after linking or failed login,
+  and ignore values outside the allowlisted external providers.
 - Hash state and handoff codes before storage, consume both artifacts
   atomically, and reject expired or replayed artifacts.
 - Allow post-login return paths only below `/gakumastool/`; do not accept an

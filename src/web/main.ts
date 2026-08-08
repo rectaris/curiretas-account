@@ -14,7 +14,9 @@ type AuthenticatedSession = {
 };
 type SessionResponse = AnonymousSession | AuthenticatedSession;
 type ProviderConfig = { enabled: boolean; loginUrl: string | null };
-type AuthenticationConfig = Record<OAuthProviderName, ProviderConfig>;
+type AuthenticationConfig = Record<OAuthProviderName, ProviderConfig> & {
+  lastLoginProvider: OAuthProviderName | null;
+};
 
 const PROVIDER_NAMES: Record<ProviderName, string> = {
   development: "ローカル開発",
@@ -28,6 +30,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const isProviderName = (value: unknown): value is ProviderName =>
   value === "development" || value === "google" || value === "discord";
+
+const isOAuthProviderName = (value: unknown): value is OAuthProviderName =>
+  value === "google" || value === "discord";
 
 const parseSessionResponse = (value: unknown): SessionResponse => {
   if (!isRecord(value) || !("authenticated" in value)) {
@@ -69,12 +74,20 @@ const parseProviderConfig = (value: unknown): ProviderConfig => {
 };
 
 const parseAuthenticationConfig = (value: unknown): AuthenticationConfig => {
-  if (!isRecord(value) || !("google" in value) || !("discord" in value)) {
+  if (
+    !isRecord(value) ||
+    !("google" in value) ||
+    !("discord" in value) ||
+    !("lastLoginProvider" in value) ||
+    (value.lastLoginProvider !== null &&
+      !isOAuthProviderName(value.lastLoginProvider))
+  ) {
     throw new Error("ログイン設定の形式が正しくありません。");
   }
   return {
     google: parseProviderConfig(value.google),
     discord: parseProviderConfig(value.discord),
+    lastLoginProvider: value.lastLoginProvider,
   };
 };
 
@@ -113,6 +126,16 @@ const isLoopback =
   location.hostname === "[::1]" ||
   location.hostname === "::1";
 
+const showLoginHistory = (
+  link: HTMLAnchorElement,
+  provider: OAuthProviderName,
+  lastLoginProvider: OAuthProviderName | null,
+): void => {
+  const badge = link.querySelector<HTMLElement>(".login-history-badge");
+  if (!badge) throw new Error("Login history badge is missing.");
+  badge.hidden = provider !== lastLoginProvider;
+};
+
 const renderAnonymous = (config: AuthenticationConfig): void => {
   panel.replaceChildren();
   const label = document.createElement("p");
@@ -129,6 +152,16 @@ const renderAnonymous = (config: AuthenticationConfig): void => {
     !config.discord.enabled || config.discord.loginUrl === null;
   if (config.google.loginUrl) googleLoginLink.href = config.google.loginUrl;
   if (config.discord.loginUrl) discordLoginLink.href = config.discord.loginUrl;
+  showLoginHistory(
+    googleLoginLink,
+    "google",
+    config.lastLoginProvider,
+  );
+  showLoginHistory(
+    discordLoginLink,
+    "discord",
+    config.lastLoginProvider,
+  );
   loginOptions.hidden = googleLoginLink.hidden && discordLoginLink.hidden;
   loginForm.hidden = !isLoopback;
 
@@ -222,12 +255,6 @@ const renderAuthenticated = (
     nameLabel.className = "provider-name";
     nameLabel.textContent = PROVIDER_NAMES[provider];
     heading.append(nameLabel);
-    if (session.user.lastLoginProvider === provider) {
-      const badge = document.createElement("span");
-      badge.className = "last-login-badge";
-      badge.textContent = "前回ログイン";
-      heading.append(badge);
-    }
     const status = document.createElement("span");
     status.className = "provider-status";
     const isLinked = session.linkedProviders.includes(provider);

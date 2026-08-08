@@ -40,12 +40,14 @@ import {
 } from "./responses";
 import {
   createExpiredSessionCookie,
+  createLastLoginProviderCookie,
   createSessionCookie,
   createSessionToken,
   getDevelopmentSessionExpiry,
   getSessionExpiry,
   hashSessionToken,
   isDevelopmentLoginAllowed,
+  readLastLoginProvider,
   readSessionToken,
 } from "./session";
 
@@ -150,14 +152,20 @@ const providerPublicConfig = (
 
 const handleAuthenticationConfig = (
   request: Request,
+  env: Env,
   config: AccountRuntimeConfig,
 ): Response => {
   if (request.method !== "GET") {
     return textNoStore("Method Not Allowed\n", 405);
   }
+  const rememberedProvider = readLastLoginProvider(request, env.ENVIRONMENT);
   return jsonNoStore({
     google: providerPublicConfig("google", config),
     discord: providerPublicConfig("discord", config),
+    lastLoginProvider:
+      rememberedProvider && config.providers[rememberedProvider].enabled
+        ? rememberedProvider
+        : null,
   });
 };
 
@@ -275,12 +283,17 @@ const completeProviderLogin = async (
 
   const completionUrl = new URL("/auth/complete", config.toolOrigin);
   completionUrl.searchParams.set("code", handoffCode);
-  return appendSessionCookie(
+  const response = appendSessionCookie(
     redirectNoStore(completionUrl),
     env.ENVIRONMENT,
     "accounts",
     accountSessionToken,
   );
+  response.headers.append(
+    "Set-Cookie",
+    createLastLoginProviderCookie(env.ENVIRONMENT, providerName),
+  );
+  return response;
 };
 
 const completeProviderLink = async (
@@ -538,7 +551,7 @@ const routeRequest = async (
     return handleDevelopmentLogin(request, env);
   }
   if (url.pathname === "/auth/config") {
-    return handleAuthenticationConfig(request, config);
+    return handleAuthenticationConfig(request, env, config);
   }
   if (url.pathname === "/auth/login") {
     return handleProviderAuthorization(
