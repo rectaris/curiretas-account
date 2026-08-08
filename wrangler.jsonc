@@ -25,7 +25,7 @@
     "GOOGLE_LOGIN_ENABLED": "true",
     "DISCORD_REDIRECT_URI": "https://accounts.curiretas.com/auth/discord/callback",
     "DISCORD_CLIENT_ID": "1535621545794347118",
-    "DISCORD_LOGIN_ENABLED": "false"
+    "DISCORD_LOGIN_ENABLED": "true"
   },
   "secrets": {
     "required": ["GOOGLE_CLIENT_SECRET", "DISCORD_CLIENT_SECRET"]

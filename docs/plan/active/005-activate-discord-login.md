@@ -1,6 +1,6 @@
 # Activate production Discord login.
 
-status: deferred
+status: in_progress
 task_types:
   - planning_docs
   - environment_data_flow
@@ -50,7 +50,6 @@ acceptance_focus:
   - migration compatibility
   - production authentication
 checked_summary_ja: Discordログインを本番環境で有効化する。
-completion_deferred_reason: Cloudflareに必須名DISCORD_CLIENT_SECRETが存在せず、資格情報らしい文字列がsecret名として露出したため、Discord側でのSecret再生成と正しい名前での再登録を待つ。
 
 ## Problem
 
@@ -93,8 +92,8 @@ owner's real-account confirmation.
 ## Tasks
 
 - [x] Make migration 0003 compatible with the currently deployed Worker.
-- [ ] Set and validate the production Discord client configuration.
-- [ ] Confirm secret and route prerequisites without exposing credentials.
+- [x] Set and validate the production Discord client configuration.
+- [x] Confirm secret and route prerequisites without exposing credentials.
 - [ ] Apply the production migration and deploy the Worker.
 - [ ] Complete automated public checks through the Discord authorization page.
 - [ ] Record the owner's real Discord login confirmation.
@@ -111,3 +110,6 @@ owner's real-account confirmation.
   lists an unexpected secret-like binding name, so activation is deferred until
   the owner rotates the exposed Discord secret, removes the incorrect binding,
   and registers the replacement under the required name.
+- The owner rotated and re-registered the Discord secret. A follow-up name-only
+  check confirmed exactly `GOOGLE_CLIENT_SECRET` and `DISCORD_CLIENT_SECRET`,
+  with no unexpected secret binding remaining.
