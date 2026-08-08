@@ -18,6 +18,10 @@ export default defineConfig({
           GOOGLE_CLIENT_ID: "test-google-client",
           GOOGLE_CLIENT_SECRET: "test-google-secret",
           GOOGLE_LOGIN_ENABLED: "false",
+          DISCORD_REDIRECT_URI: "http://localhost/auth/discord/callback",
+          DISCORD_CLIENT_ID: "test-discord-client",
+          DISCORD_CLIENT_SECRET: "test-discord-secret",
+          DISCORD_LOGIN_ENABLED: "false",
           TEST_MIGRATIONS: await readD1Migrations(
             resolve(import.meta.dirname, "migrations"),
           ),

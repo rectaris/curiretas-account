@@ -14,10 +14,15 @@
 - Never place tokens, provider subjects, internal user ids, or security diagnostics in visible UI.
 - Show the development login only on loopback hosts.
 - Respect reduced-motion preferences.
-- Show Google login only when every required runtime setting exists. If login is
-  disabled, explain that public tools remain usable without an account.
-- Report a failed Google callback with a generic retry message and remove the
-  error marker from the address bar without exposing provider details.
+- Show each provider login or link action only when every required runtime
+  setting exists. If every login provider is disabled, explain that public tools
+  remain usable without an account.
+- List linked providers without provider subjects, mark the provider from the
+  most recent successful login as `前回ログイン`, and disable removal when only
+  one external identity remains.
+- Report failed provider callbacks and links with generic retry messages and
+  remove result markers from the address bar without exposing account or
+  provider-identity details.
 
 ## Visual Validation
 

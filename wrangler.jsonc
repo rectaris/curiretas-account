@@ -22,10 +22,13 @@
     "TOOL_ORIGIN": "https://curiretas.com",
     "GOOGLE_REDIRECT_URI": "https://accounts.curiretas.com/auth/google/callback",
     "GOOGLE_CLIENT_ID": "537130532682-jfp7mnl31q1kfi5970cqlve4rb9j33h4.apps.googleusercontent.com",
-    "GOOGLE_LOGIN_ENABLED": "true"
+    "GOOGLE_LOGIN_ENABLED": "true",
+    "DISCORD_REDIRECT_URI": "https://accounts.curiretas.com/auth/discord/callback",
+    "DISCORD_CLIENT_ID": "",
+    "DISCORD_LOGIN_ENABLED": "false"
   },
   "secrets": {
-    "required": ["GOOGLE_CLIENT_SECRET"]
+    "required": ["GOOGLE_CLIENT_SECRET", "DISCORD_CLIENT_SECRET"]
   },
   "assets": {
     "directory": "./dist",

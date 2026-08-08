@@ -1,13 +1,23 @@
+import type { OAuthProviderName } from "./identity-provider";
+
+export type OAuthPurpose = "login" | "link";
+
 export type OAuthLoginAttempt = {
-  codeVerifier: string;
-  nonce: string;
-  returnPath: string;
+  provider: OAuthProviderName;
+  purpose: OAuthPurpose;
+  userId: string | null;
+  codeVerifier: string | null;
+  nonce: string | null;
+  returnPath: string | null;
 };
 
 type OAuthLoginAttemptRow = {
-  code_verifier: string;
-  nonce: string;
-  return_path: string;
+  provider: string;
+  purpose: string;
+  user_id: string | null;
+  code_verifier: string | null;
+  nonce: string | null;
+  return_path: string | null;
 };
 
 export type LoginHandoff = {
@@ -36,9 +46,12 @@ export const createOAuthLoginAttempt = async (
   db: D1Database,
   input: {
     stateHash: string;
-    codeVerifier: string;
-    nonce: string;
-    returnPath: string;
+    provider: OAuthProviderName;
+    purpose: OAuthPurpose;
+    userId: string | null;
+    codeVerifier: string | null;
+    nonce: string | null;
+    returnPath: string | null;
     now: number;
     expiresAt: number;
   },
@@ -46,12 +59,15 @@ export const createOAuthLoginAttempt = async (
   await db
     .prepare(
       `INSERT INTO oauth_login_attempts
-         (state_hash, code_verifier, nonce, return_path, created_at,
-          expires_at, consumed_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)`,
+         (state_hash, provider, purpose, user_id, code_verifier, nonce,
+          return_path, created_at, expires_at, consumed_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL)`,
     )
     .bind(
       input.stateHash,
+      input.provider,
+      input.purpose,
+      input.userId,
       input.codeVerifier,
       input.nonce,
       input.returnPath,
@@ -73,17 +89,25 @@ export const consumeOAuthLoginAttempt = async (
        WHERE state_hash = ?1
          AND consumed_at IS NULL
          AND expires_at > ?2
-       RETURNING code_verifier, nonce, return_path`,
+       RETURNING provider, purpose, user_id, code_verifier, nonce, return_path`,
     )
     .bind(stateHash, now)
     .first<OAuthLoginAttemptRow>();
-  return row
-    ? {
-        codeVerifier: row.code_verifier,
-        nonce: row.nonce,
-        returnPath: row.return_path,
-      }
-    : null;
+  if (!row) return null;
+  if (
+    (row.provider !== "google" && row.provider !== "discord") ||
+    (row.purpose !== "login" && row.purpose !== "link")
+  ) {
+    throw new Error("OAuth login attempt contained unsupported values.");
+  }
+  return {
+    provider: row.provider,
+    purpose: row.purpose,
+    userId: row.user_id,
+    codeVerifier: row.code_verifier,
+    nonce: row.nonce,
+    returnPath: row.return_path,
+  };
 };
 
 export const createAccountSessionAndHandoff = async (

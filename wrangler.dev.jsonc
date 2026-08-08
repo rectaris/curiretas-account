@@ -11,7 +11,11 @@
     "GOOGLE_REDIRECT_URI": "http://localhost:8787/auth/google/callback",
     "GOOGLE_CLIENT_ID": "",
     "GOOGLE_CLIENT_SECRET": "",
-    "GOOGLE_LOGIN_ENABLED": "false"
+    "GOOGLE_LOGIN_ENABLED": "false",
+    "DISCORD_REDIRECT_URI": "http://localhost:8787/auth/discord/callback",
+    "DISCORD_CLIENT_ID": "",
+    "DISCORD_CLIENT_SECRET": "",
+    "DISCORD_LOGIN_ENABLED": "false"
   },
   "assets": {
     "directory": "./dist",

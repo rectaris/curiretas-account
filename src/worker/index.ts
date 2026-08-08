@@ -3,25 +3,33 @@ import {
   createSession,
   findActiveSessionUser,
   findOrCreateExternalIdentityUser,
+  linkExternalIdentity,
+  listLinkedProviders,
   revokeSession,
+  unlinkExternalIdentity,
+  type AccountUser,
 } from "./database";
 import {
   getAccountRuntimeConfig,
   normalizeReturnPath,
   resolveSessionAudience,
   type AccountRuntimeConfig,
+  type OAuthProviderRuntimeConfig,
   type SessionAudience,
 } from "./config";
-import {
-  googleIdentityProvider,
-  type GoogleIdentityProvider,
-} from "./google-oidc";
+import { discordIdentityProvider } from "./discord-oauth";
+import { googleIdentityProvider } from "./google-oidc";
+import type {
+  IdentityProvider,
+  OAuthProviderName,
+} from "./identity-provider";
 import {
   consumeLoginHandoff,
   consumeOAuthLoginAttempt,
   createAccountSessionAndHandoff,
   createOAuthLoginAttempt,
   deleteExpiredLoginArtifacts,
+  type OAuthPurpose,
 } from "./oauth-database";
 import {
   isSameOriginMutation,
@@ -44,6 +52,16 @@ import {
 const OAUTH_ATTEMPT_LIFETIME_MS = 10 * 60 * 1000;
 const LOGIN_HANDOFF_LIFETIME_MS = 60 * 1000;
 
+export type IdentityProviderRegistry = Record<
+  OAuthProviderName,
+  IdentityProvider
+>;
+
+const defaultIdentityProviders: IdentityProviderRegistry = {
+  google: googleIdentityProvider,
+  discord: discordIdentityProvider,
+};
+
 const getSingleParameter = (
   parameters: URLSearchParams,
   name: string,
@@ -65,6 +83,22 @@ const appendSessionCookie = (
     createSessionCookie(environment, audience, token),
   );
   return response;
+};
+
+const findAccountSessionUser = async (
+  request: Request,
+  env: Env,
+  config: AccountRuntimeConfig,
+): Promise<AccountUser | null> => {
+  if (new URL(request.url).origin !== config.accountOrigin) return null;
+  const token = readSessionToken(request, env.ENVIRONMENT, "accounts");
+  if (!token) return null;
+  return findActiveSessionUser(
+    env.DB,
+    await hashSessionToken(token),
+    "accounts",
+    Date.now(),
+  );
 };
 
 const handleDevelopmentLogin = async (
@@ -99,6 +133,21 @@ const handleDevelopmentLogin = async (
   );
 };
 
+const providerPublicConfig = (
+  provider: OAuthProviderName,
+  config: AccountRuntimeConfig,
+): { enabled: boolean; loginUrl: string | null } => {
+  const providerConfig = config.providers[provider];
+  const loginPath =
+    provider === "google" ? "/auth/login" : `/auth/${provider}/login`;
+  const loginUrl = new URL(loginPath, config.toolOrigin);
+  loginUrl.searchParams.set("return_to", "/gakumastool/");
+  return {
+    enabled: providerConfig.enabled,
+    loginUrl: providerConfig.enabled ? loginUrl.toString() : null,
+  };
+};
+
 const handleAuthenticationConfig = (
   request: Request,
   config: AccountRuntimeConfig,
@@ -106,71 +155,176 @@ const handleAuthenticationConfig = (
   if (request.method !== "GET") {
     return textNoStore("Method Not Allowed\n", 405);
   }
-  const loginUrl = new URL("/auth/login", config.toolOrigin);
-  loginUrl.searchParams.set("return_to", "/gakumastool/");
   return jsonNoStore({
-    google: {
-      enabled: config.googleLoginEnabled,
-      loginUrl: config.googleLoginEnabled ? loginUrl.toString() : null,
-    },
+    google: providerPublicConfig("google", config),
+    discord: providerPublicConfig("discord", config),
   });
 };
 
-const handleGoogleLogin = async (
+const getProviderConfig = (
+  config: AccountRuntimeConfig,
+  provider: OAuthProviderName,
+): OAuthProviderRuntimeConfig => config.providers[provider];
+
+const providerErrorRedirect = (
+  config: AccountRuntimeConfig,
+  purpose: OAuthPurpose,
+): Response => {
+  const target = new URL("/", config.accountOrigin);
+  target.searchParams.set(
+    "account_notice",
+    purpose === "link" ? "link-failed" : "login-failed",
+  );
+  return redirectNoStore(target);
+};
+
+const handleProviderAuthorization = async (
   request: Request,
   env: Env,
   config: AccountRuntimeConfig,
-  provider: GoogleIdentityProvider,
+  providerName: OAuthProviderName,
+  purpose: OAuthPurpose,
+  provider: IdentityProvider,
 ): Promise<Response> => {
-  if (request.method !== "GET") {
+  const expectedMethod = purpose === "login" ? "GET" : "POST";
+  if (request.method !== expectedMethod) {
     return textNoStore("Method Not Allowed\n", 405);
   }
-  if (!config.googleLoginEnabled) {
-    return textNoStore("Google login is not configured.\n", 503);
+  const providerConfig = getProviderConfig(config, providerName);
+  if (!providerConfig.enabled) {
+    return textNoStore("Login provider is not configured.\n", 503);
   }
+
   const url = new URL(request.url);
-  if (url.origin !== config.accountOrigin && url.origin !== config.toolOrigin) {
-    return textNoStore("Not Found\n", 404);
+  let userId: string | null = null;
+  let returnPath: string | null = null;
+  if (purpose === "login") {
+    if (
+      url.origin !== config.accountOrigin &&
+      url.origin !== config.toolOrigin
+    ) {
+      return textNoStore("Not Found\n", 404);
+    }
+    returnPath = normalizeReturnPath(url.searchParams.get("return_to"));
+    if (!returnPath) return textNoStore("Invalid return target.\n", 400);
+  } else {
+    if (url.origin !== config.accountOrigin) {
+      return textNoStore("Not Found\n", 404);
+    }
+    if (!isSameOriginMutation(request)) {
+      return textNoStore("Forbidden\n", 403);
+    }
+    const user = await findAccountSessionUser(request, env, config);
+    if (!user) return textNoStore("Unauthorized\n", 401);
+    userId = user.id;
   }
-  const returnPath = normalizeReturnPath(url.searchParams.get("return_to"));
-  if (!returnPath) return textNoStore("Invalid return target.\n", 400);
 
   const authorization = await provider.createAuthorizationRequest({
-    clientId: config.googleClientId,
-    redirectUri: config.googleRedirectUri,
+    clientId: providerConfig.clientId,
+    redirectUri: providerConfig.redirectUri,
   });
   const now = Date.now();
   await deleteExpiredLoginArtifacts(env.DB, now);
   await createOAuthLoginAttempt(env.DB, {
     stateHash: await hashSessionToken(authorization.state),
+    provider: providerName,
+    purpose,
+    userId,
     codeVerifier: authorization.codeVerifier,
     nonce: authorization.nonce,
     returnPath,
     now,
     expiresAt: now + OAUTH_ATTEMPT_LIFETIME_MS,
   });
-  return redirectNoStore(authorization.authorizationUrl, 302);
+  return redirectNoStore(
+    authorization.authorizationUrl,
+    purpose === "login" ? 302 : 303,
+  );
 };
 
-const googleErrorRedirect = (config: AccountRuntimeConfig): Response => {
-  const target = new URL("/", config.accountOrigin);
-  target.searchParams.set("auth_error", "google");
-  return redirectNoStore(target);
+const completeProviderLogin = async (
+  env: Env,
+  config: AccountRuntimeConfig,
+  providerName: OAuthProviderName,
+  identity: { subject: string; displayName: string },
+  returnPath: string,
+): Promise<Response> => {
+  const now = Date.now();
+  const user = await findOrCreateExternalIdentityUser(
+    env.DB,
+    providerName,
+    identity.subject,
+    identity.displayName,
+    now,
+  );
+  const accountSessionToken = createSessionToken();
+  const handoffCode = createSessionToken();
+  const [accountSessionTokenHash, handoffCodeHash] = await Promise.all([
+    hashSessionToken(accountSessionToken),
+    hashSessionToken(handoffCode),
+  ]);
+  await createAccountSessionAndHandoff(env.DB, {
+    sessionTokenHash: accountSessionTokenHash,
+    handoffCodeHash,
+    userId: user.id,
+    returnPath,
+    now,
+    sessionExpiresAt: getSessionExpiry(now, env.ENVIRONMENT),
+    handoffExpiresAt: now + LOGIN_HANDOFF_LIFETIME_MS,
+  });
+
+  const completionUrl = new URL("/auth/complete", config.toolOrigin);
+  completionUrl.searchParams.set("code", handoffCode);
+  return appendSessionCookie(
+    redirectNoStore(completionUrl),
+    env.ENVIRONMENT,
+    "accounts",
+    accountSessionToken,
+  );
 };
 
-const handleGoogleCallback = async (
+const completeProviderLink = async (
   request: Request,
   env: Env,
   config: AccountRuntimeConfig,
-  provider: GoogleIdentityProvider,
+  providerName: OAuthProviderName,
+  identity: { subject: string },
+  expectedUserId: string,
+): Promise<Response> => {
+  const user = await findAccountSessionUser(request, env, config);
+  if (!user || user.id !== expectedUserId) {
+    return providerErrorRedirect(config, "link");
+  }
+  const result = await linkExternalIdentity(
+    env.DB,
+    user.id,
+    providerName,
+    identity.subject,
+    Date.now(),
+  );
+  if (result !== "linked" && result !== "already-linked") {
+    return providerErrorRedirect(config, "link");
+  }
+  const target = new URL("/", config.accountOrigin);
+  target.searchParams.set("account_notice", "linked");
+  return redirectNoStore(target);
+};
+
+const handleProviderCallback = async (
+  request: Request,
+  env: Env,
+  config: AccountRuntimeConfig,
+  providerName: OAuthProviderName,
+  provider: IdentityProvider,
 ): Promise<Response> => {
   if (request.method !== "GET") {
     return textNoStore("Method Not Allowed\n", 405);
   }
-  if (!config.googleLoginEnabled) return textNoStore("Not Found\n", 404);
+  const providerConfig = getProviderConfig(config, providerName);
+  if (!providerConfig.enabled) return textNoStore("Not Found\n", 404);
 
   const url = new URL(request.url);
-  const expectedCallback = new URL(config.googleRedirectUri);
+  const expectedCallback = new URL(providerConfig.redirectUri);
   if (
     url.origin !== expectedCallback.origin ||
     url.pathname !== expectedCallback.pathname
@@ -178,66 +332,85 @@ const handleGoogleCallback = async (
     return textNoStore("Not Found\n", 404);
   }
   const state = getSingleParameter(url.searchParams, "state");
-  if (!state) return googleErrorRedirect(config);
+  if (!state) return providerErrorRedirect(config, "login");
 
   const attempt = await consumeOAuthLoginAttempt(
     env.DB,
     await hashSessionToken(state),
     Date.now(),
   );
-  if (!attempt) return googleErrorRedirect(config);
+  if (!attempt || attempt.provider !== providerName) {
+    return providerErrorRedirect(config, attempt?.purpose ?? "login");
+  }
 
   try {
     const identity = await provider.exchangeAuthorizationCode({
       callbackUrl: url,
-      clientId: config.googleClientId,
-      clientSecret: config.googleClientSecret,
-      redirectUri: config.googleRedirectUri,
+      clientId: providerConfig.clientId,
+      clientSecret: providerConfig.clientSecret,
+      redirectUri: providerConfig.redirectUri,
       expectedState: state,
       codeVerifier: attempt.codeVerifier,
       expectedNonce: attempt.nonce,
     });
-    const now = Date.now();
-    const user = await findOrCreateExternalIdentityUser(
-      env.DB,
-      "google",
-      identity.subject,
-      identity.displayName,
-      now,
-    );
-    const accountSessionToken = createSessionToken();
-    const handoffCode = createSessionToken();
-    const [accountSessionTokenHash, handoffCodeHash] = await Promise.all([
-      hashSessionToken(accountSessionToken),
-      hashSessionToken(handoffCode),
-    ]);
-    await createAccountSessionAndHandoff(env.DB, {
-      sessionTokenHash: accountSessionTokenHash,
-      handoffCodeHash,
-      userId: user.id,
-      returnPath: attempt.returnPath,
-      now,
-      sessionExpiresAt: getSessionExpiry(now, env.ENVIRONMENT),
-      handoffExpiresAt: now + LOGIN_HANDOFF_LIFETIME_MS,
-    });
-
-    const completionUrl = new URL("/auth/complete", config.toolOrigin);
-    completionUrl.searchParams.set("code", handoffCode);
-    return appendSessionCookie(
-      redirectNoStore(completionUrl),
-      env.ENVIRONMENT,
-      "accounts",
-      accountSessionToken,
-    );
+    if (attempt.purpose === "login" && attempt.returnPath) {
+      return completeProviderLogin(
+        env,
+        config,
+        providerName,
+        identity,
+        attempt.returnPath,
+      );
+    }
+    if (attempt.purpose === "link" && attempt.userId) {
+      return completeProviderLink(
+        request,
+        env,
+        config,
+        providerName,
+        identity,
+        attempt.userId,
+      );
+    }
+    throw new Error("OAuth attempt did not match its completion purpose.");
   } catch (error) {
     console.error(
       JSON.stringify({
-        message: "google callback rejected",
+        message: "provider callback rejected",
+        provider: providerName,
         error: error instanceof Error ? error.name : "unknown",
       }),
     );
-    return googleErrorRedirect(config);
+    return providerErrorRedirect(config, attempt.purpose);
   }
+};
+
+const handleProviderUnlink = async (
+  request: Request,
+  env: Env,
+  config: AccountRuntimeConfig,
+  providerName: OAuthProviderName,
+): Promise<Response> => {
+  if (request.method !== "POST") {
+    return textNoStore("Method Not Allowed\n", 405);
+  }
+  if (new URL(request.url).origin !== config.accountOrigin) {
+    return textNoStore("Not Found\n", 404);
+  }
+  if (!isSameOriginMutation(request)) {
+    return textNoStore("Forbidden\n", 403);
+  }
+  const user = await findAccountSessionUser(request, env, config);
+  if (!user) return textNoStore("Unauthorized\n", 401);
+
+  const result = await unlinkExternalIdentity(env.DB, user.id, providerName);
+  if (result === "only-identity") {
+    return jsonNoStore({ error: "At least one login provider is required." }, 409);
+  }
+  if (result === "not-linked") {
+    return jsonNoStore({ error: "Login provider is not linked." }, 404);
+  }
+  return jsonNoStore({ unlinked: true });
 };
 
 const handleLoginCompletion = async (
@@ -249,7 +422,9 @@ const handleLoginCompletion = async (
     return textNoStore("Method Not Allowed\n", 405);
   }
   const url = new URL(request.url);
-  if (url.origin !== config.toolOrigin) return textNoStore("Not Found\n", 404);
+  if (url.origin !== config.toolOrigin) {
+    return textNoStore("Not Found\n", 404);
+  }
   const code = getSingleParameter(url.searchParams, "code");
   if (!code) return textNoStore("Invalid or expired login link.\n", 400);
 
@@ -300,7 +475,11 @@ const handleSession = async (
   );
   if (!user) return jsonNoStore({ authenticated: false });
 
-  return jsonNoStore({ authenticated: true, user });
+  return jsonNoStore({
+    authenticated: true,
+    user,
+    linkedProviders: await listLinkedProviders(env.DB, user.id),
+  });
 };
 
 const handleLogout = async (
@@ -335,10 +514,23 @@ const handleLogout = async (
   return response;
 };
 
+const parseProviderRoute = (
+  pathname: string,
+): { provider: OAuthProviderName; operation: string } | null => {
+  const match = /^\/auth\/(google|discord)\/(login|link|unlink|callback)$/u.exec(
+    pathname,
+  );
+  if (!match?.[1] || !match[2]) return null;
+  return {
+    provider: match[1] as OAuthProviderName,
+    operation: match[2],
+  };
+};
+
 const routeRequest = async (
   request: Request,
   env: Env,
-  provider: GoogleIdentityProvider,
+  providers: IdentityProviderRegistry,
 ): Promise<Response> => {
   const url = new URL(request.url);
   const config = getAccountRuntimeConfig(env);
@@ -349,11 +541,56 @@ const routeRequest = async (
     return handleAuthenticationConfig(request, config);
   }
   if (url.pathname === "/auth/login") {
-    return handleGoogleLogin(request, env, config, provider);
+    return handleProviderAuthorization(
+      request,
+      env,
+      config,
+      "google",
+      "login",
+      providers.google,
+    );
   }
-  if (url.pathname === "/auth/google/callback") {
-    return handleGoogleCallback(request, env, config, provider);
+
+  const providerRoute = parseProviderRoute(url.pathname);
+  if (providerRoute) {
+    const provider = providers[providerRoute.provider];
+    if (providerRoute.operation === "login") {
+      return handleProviderAuthorization(
+        request,
+        env,
+        config,
+        providerRoute.provider,
+        "login",
+        provider,
+      );
+    }
+    if (providerRoute.operation === "link") {
+      return handleProviderAuthorization(
+        request,
+        env,
+        config,
+        providerRoute.provider,
+        "link",
+        provider,
+      );
+    }
+    if (providerRoute.operation === "unlink") {
+      return handleProviderUnlink(
+        request,
+        env,
+        config,
+        providerRoute.provider,
+      );
+    }
+    return handleProviderCallback(
+      request,
+      env,
+      config,
+      providerRoute.provider,
+      provider,
+    );
   }
+
   if (url.pathname === "/auth/complete") {
     return handleLoginCompletion(request, env, config);
   }
@@ -371,12 +608,16 @@ const routeRequest = async (
 };
 
 export const createAccountWorker = (
-  provider: GoogleIdentityProvider = googleIdentityProvider,
-) =>
-  ({
+  providerOverrides: Partial<IdentityProviderRegistry> = {},
+) => {
+  const providers: IdentityProviderRegistry = {
+    ...defaultIdentityProviders,
+    ...providerOverrides,
+  };
+  return {
     async fetch(request: Request, env: Env): Promise<Response> {
       try {
-        return await routeRequest(request, env, provider);
+        return await routeRequest(request, env, providers);
       } catch (error) {
         console.error(
           JSON.stringify({
@@ -388,6 +629,7 @@ export const createAccountWorker = (
         return jsonNoStore({ error: "Internal Server Error" }, 500);
       }
     },
-  }) satisfies ExportedHandler<Env>;
+  } satisfies ExportedHandler<Env>;
+};
 
 export default createAccountWorker();

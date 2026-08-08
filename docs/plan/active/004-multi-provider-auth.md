@@ -118,17 +118,38 @@ management UI that marks the most recently used login provider as
   permissions.
 - Treat the referenced Qiita article as an implementation overview and the
   current Discord documentation as the protocol authority.
+- Treat LINE Login as the next qualified no-fee candidate based on its current
+  official documentation. Recheck provider terms when implementation starts.
+- Exclude Sign in with Apple under the no-fee requirement. Do not qualify
+  GitHub, Twitch, or Steam until current official terms establish the expected
+  use as no-fee.
 - Keep production registration, secret upload, migration, deployment, and
   browser OAuth confirmation outside this local implementation until the owner
   supplies the Discord application settings.
 
 ## Tasks
 
-- [ ] Add provider-aware account and OAuth persistence.
-- [ ] Implement the shared Google and Discord provider flow.
-- [ ] Implement authenticated provider link and unlink operations.
-- [ ] Add linked-provider management and the `前回ログイン` marker to the UI.
-- [ ] Update project contracts and Discord operator instructions.
-- [ ] Add focused tests and complete validation.
+- [x] Add provider-aware account and OAuth persistence.
+- [x] Implement the shared Google and Discord provider flow.
+- [x] Implement authenticated provider link and unlink operations.
+- [x] Add linked-provider management and the `前回ログイン` marker to the UI.
+- [x] Update project contracts and Discord operator instructions.
+- [x] Add focused tests and complete validation.
 
 ## Validation Notes
+
+- `npm run verify` passed on 2026-08-08. Generated bindings were current,
+  TypeScript and ESLint passed, all 16 Workers-runtime tests passed, migration
+  `0003_multi_provider_identities.sql` was current in local D1, and the Vite
+  build plus Wrangler deployment dry run succeeded.
+- `python3 scripts/security-static-check.py`,
+  `python3 scripts/lint-plan-docs.py`, `git diff --check`, and
+  `python3 scripts/validate-changes.py --all` passed.
+- `npx wrangler check startup --config wrangler.jsonc` passed with an 85.87 KiB
+  bundle, 19.00 KiB gzip size, and 1.2 ms active local startup sample.
+- Headless Chrome confirmed the authenticated provider list and
+  `前回ログイン` marker at 1280 by 800 and 390 by 844 without horizontal
+  overflow, runtime exceptions, or failed requests.
+- Production Discord registration, secret upload, D1 migration, deployment,
+  and real-provider browser verification were not performed. Discord remains
+  disabled until the owner completes the documented credential steps.

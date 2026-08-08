@@ -63,7 +63,9 @@ describe("account session Worker", () => {
       user: {
         id: "local-development-user",
         displayName: "ローカル利用者",
+        lastLoginProvider: "development",
       },
+      linkedProviders: ["development"],
     });
   });
 
