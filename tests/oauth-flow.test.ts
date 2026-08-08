@@ -250,8 +250,10 @@ describe("Google OIDC and cross-host handoff", () => {
     if (!providerLocation) throw new Error("Expected provider redirect.");
     const state = new URL(providerLocation).searchParams.get("state");
     if (!state) throw new Error("Expected OAuth state.");
-    await env.DB.prepare("UPDATE oauth_login_attempts SET expires_at = ?1")
-      .bind(Date.now() - 1)
+    await env.DB.prepare(
+      "UPDATE oauth_login_attempts SET created_at = ?1, expires_at = ?2",
+    )
+      .bind(0, 1)
       .run();
 
     const callbackUrl = new URL(oauthEnv.GOOGLE_REDIRECT_URI);

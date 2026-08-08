@@ -2,10 +2,11 @@
 
 Curiretasの公開サービスで共有するアカウントとログインセッションを管理するプロジェクトです。
 
-現在は、Googleログイン、無効状態のDiscordログイン、複数のログインサービスを追加・解除する画面と、`accounts.curiretas.com`から`curiretas.com/gakumastool/`へログイン状態を安全に引き渡す基盤まで実装しています。
+現在は、Googleログイン、Discordログイン、複数のログインサービスを追加・解除する画面と、`accounts.curiretas.com`から`curiretas.com/gakumastool/`へログイン状態を安全に引き渡す基盤まで実装しています。
 Googleログインは公開環境で有効ですが、Google CloudがTesting状態の間は登録済みテストユーザーだけが利用できます。
 
-Discordログインは、Discord Applicationの登録と資格情報の設定が完了するまで公開環境では無効です。
+Discordログインも公開環境で有効です。
+認可画面までの自動検証は完了しており、Discordの実アカウントを使用する認可とログイン後の画面は管理者による確認待ちです。
 
 ## 現在の範囲
 
@@ -61,7 +62,7 @@ Discordには`identify`だけを要求し、メールアドレス、サーバー
 これらのURLにはCloudflare Workerをデプロイしています。
 Google CloudがTesting状態の間は、登録済みテストユーザーで動作確認します。
 
-Discordログインを本番で有効にする前に、Discord ApplicationのOAuth2 Redirectsへ本番コールバックを登録し、Client IDを`wrangler.jsonc`へ設定します。
+Discord ApplicationのOAuth2 Redirectsには本番コールバックを登録し、Client IDは`wrangler.jsonc`へ設定します。
 
 Client Secretは、値をコマンド引数やチャットへ記載せず、次のコマンドの対話入力でCloudflareへ登録します。
 
@@ -69,9 +70,9 @@ Client Secretは、値をコマンド引数やチャットへ記載せず、次�
 npx wrangler secret put DISCORD_CLIENT_SECRET
 ```
 
-このコマンドはWorkerの新しいバージョンを直ちにデプロイするため、実行時期を確認してから使用します。
+このコマンドはWorkerの新しいバージョンを直ちにデプロイするため、Client Secretを再発行または差し替える場合は実行時期を確認してから使用します。
 
-資格情報を登録した後に`DISCORD_LOGIN_ENABLED`を`true`へ変更し、本番D1マイグレーション、検証、デプロイ、実ブラウザ確認を順に行います。
+Discordログインを初めて有効にする場合は、資格情報を登録した後に`DISCORD_LOGIN_ENABLED`を`true`へ変更し、本番D1マイグレーション、検証、デプロイ、実ブラウザ確認を順に行います。
 
 ## 今後の無料ログイン候補
 

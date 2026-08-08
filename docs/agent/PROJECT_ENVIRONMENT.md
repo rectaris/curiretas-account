@@ -37,9 +37,11 @@
   only through approved public hosts.
 - Google login remains limited to Google Cloud test users while the OAuth app's
   publishing status is Testing.
-- Discord login remains disabled until the owner registers the exact production
-  callback, sets the client id, uploads `DISCORD_CLIENT_SECRET`, applies the
-  production migration, and completes a real browser login check.
+- Discord login is enabled after registering the exact production callback,
+  setting the client id, uploading `DISCORD_CLIENT_SECRET`, and applying the
+  production migration. The current deployment has passed automated account,
+  redirect, and route-boundary checks but still requires the owner's real
+  Discord authorization and post-login behavior check.
 
 ## Validation
 

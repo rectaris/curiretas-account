@@ -1,6 +1,7 @@
 # Activate production Discord login.
 
-status: in_progress
+status: deferred
+completion_deferred_reason: Waiting for the owner to complete Discord authorization with a real account and confirm the post-login account and session behavior.
 task_types:
   - planning_docs
   - environment_data_flow
@@ -94,8 +95,8 @@ owner's real-account confirmation.
 - [x] Make migration 0003 compatible with the currently deployed Worker.
 - [x] Set and validate the production Discord client configuration.
 - [x] Confirm secret and route prerequisites without exposing credentials.
-- [ ] Apply the production migration and deploy the Worker.
-- [ ] Complete automated public checks through the Discord authorization page.
+- [x] Apply the production migration and deploy the Worker.
+- [x] Complete automated public checks through the Discord authorization page.
 - [ ] Record the owner's real Discord login confirmation.
 
 ## Validation Notes
@@ -104,12 +105,30 @@ owner's real-account confirmation.
   the format used by the currently deployed Google-only Worker.
 - Static security checks, the active-plan manifest check, and
   `git diff --check` passed before the production preflight.
-- Production preflight confirmed migration 0003 is pending and the account and
-  tool routes still return HTTP 200. No migration or Worker deployment ran.
-- Cloudflare does not list the required `DISCORD_CLIENT_SECRET` binding. It
-  lists an unexpected secret-like binding name, so activation is deferred until
-  the owner rotates the exposed Discord secret, removes the incorrect binding,
-  and registers the replacement under the required name.
+- The initial production preflight confirmed migration 0003 was pending and the
+  account and tool routes still returned HTTP 200 before deployment.
+- The initial secret-name check found no `DISCORD_CLIENT_SECRET` binding and one
+  unexpected secret-like binding name. The owner then rotated the Discord
+  secret, removed the incorrect binding, and registered the replacement under
+  the required name.
 - The owner rotated and re-registered the Discord secret. A follow-up name-only
   check confirmed exactly `GOOGLE_CLIENT_SECRET` and `DISCORD_CLIENT_SECRET`,
   with no unexpected secret binding remaining.
+- The production D1 Time Travel bookmark before migration 0003 was
+  `00000032-00000000-000050c1-841837b99997cdab8ebddb15cdd0a0de`.
+- Production migration 0003 completed successfully. Before the new Worker was
+  deployed, the existing Worker still created a Google authorization redirect,
+  confirming the compatibility default worked during the deployment interval.
+- Wrangler deployed Worker version
+  `b3542c4f-4c15-4623-98d4-b97d36ff137e` to
+  `accounts.curiretas.com` and the `curiretas.com/auth/*` route with Discord
+  enabled.
+- Public HTTP checks confirmed both providers are enabled. Discord redirects to
+  `https://discord.com` with the supplied client id, exact production callback,
+  `identify` scope, and a state value. Google login and the account and tool
+  roots remain available, while `curiretas.com/` remains outside this Worker's
+  route.
+- Headless Chrome checks at 1280 x 800 and 390 x 844 confirmed both login
+  buttons render without horizontal overflow, no account-page runtime error or
+  failed same-origin request occurred, and navigation reached the Discord
+  origin. A real Discord account was not used by automation.
