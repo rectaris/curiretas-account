@@ -1,9 +1,10 @@
 # Activate production Discord login.
 
-status: deferred
-completion_deferred_reason: Waiting for the owner to complete Discord authorization with a real account and confirm the post-login account and session behavior.
+status: in_progress
 task_types:
   - planning_docs
+  - product_logic
+  - ui_layout
   - environment_data_flow
   - security
   - japanese_prose
@@ -15,6 +16,13 @@ write_scope:
   - wrangler.jsonc
   - migrations/0003_multi_provider_identities.sql
   - tests/oauth-flow.test.ts
+  - src/web/index.html
+  - src/web/main.ts
+  - src/web/style.css
+  - src/worker/index.ts
+  - src/worker/session.ts
+  - docs/agent/PROJECT_AUTHENTICATION.md
+  - docs/agent/PROJECT_UI_DESIGN.md
   - docs/agent/PROJECT_ENVIRONMENT.md
   - docs/plan/plan.md
   - docs/plan/active/005-activate-discord-login.md
@@ -34,6 +42,8 @@ required_specs:
   - docs/agent/SPEC_JAPANESE_TECH_WRITING.md
   - docs/agent/SPEC_DECISION_AUDIT.md
   - docs/agent/PROJECT_AUTHENTICATION.md
+  - docs/agent/SPEC_UI_DESIGN.md
+  - docs/agent/PROJECT_UI_DESIGN.md
 validation:
   - npm run verify
   - python3 scripts/security-static-check.py
@@ -45,7 +55,8 @@ acceptance:
   - The deployed account configuration reports Discord enabled while Google login and non-authentication routes remain available.
   - The Discord authorization redirect contains the supplied client id, exact production callback, identify scope, and a single-use state value.
   - Automated desktop and mobile checks reach the Discord authorization boundary without account-page runtime errors or failed same-origin requests.
-  - The owner completes a real Discord authorization and confirms the account page, previous-login marker, session persistence, and logout behavior.
+  - After a successful external login and logout, the anonymous account page marks that provider's login button as `前回ログイン`; linking and failed login attempts do not change the marker.
+  - The owner completes a real Discord authorization and confirms the account page, login-button marker, session persistence, and logout behavior.
 acceptance_focus:
   - credential activation
   - migration compatibility
@@ -74,7 +85,9 @@ owner's real-account confirmation.
    and pending production D1 migrations without reading secret values.
 4. Apply production migration 0003, deploy the Worker, and verify Google,
    Discord, and non-authentication route boundaries.
-5. Run automated desktop and mobile checks through the Discord authorization
+5. Remember the provider from the browser's most recent successful external
+   login and show `前回ログイン` on that provider's anonymous login button.
+6. Run automated desktop and mobile checks through the Discord authorization
    redirect and request the owner's interactive Discord login confirmation.
 
 ## Decisions
@@ -89,6 +102,15 @@ owner's real-account confirmation.
   route-boundary checks pass.
 - Treat the public Discord authorization page as the automated boundary. The
   owner must complete consent using their own Discord account.
+- Define the anonymous marker as the provider most recently used for a
+  successful external login in the current browser, not as account data that an
+  anonymous request cannot resolve.
+- Store only the allowlisted provider name in a one-year, host-only, HttpOnly,
+  SameSite=Lax preference cookie. Set it after successful login, retain it on
+  logout, and do not change it after linking or a failed authorization.
+- Return the remembered provider through `/auth/config` only while that provider
+  is enabled. Show the marker on the anonymous login button and remove the same
+  marker from the authenticated provider-management list.
 
 ## Tasks
 
@@ -97,6 +119,7 @@ owner's real-account confirmation.
 - [x] Confirm secret and route prerequisites without exposing credentials.
 - [x] Apply the production migration and deploy the Worker.
 - [x] Complete automated public checks through the Discord authorization page.
+- [ ] Move the previous-login marker to the anonymous provider login buttons.
 - [ ] Record the owner's real Discord login confirmation.
 
 ## Validation Notes
