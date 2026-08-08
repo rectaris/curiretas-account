@@ -8,8 +8,8 @@ ALTER TABLE oauth_login_attempts RENAME TO oauth_login_attempts_google;
 
 CREATE TABLE oauth_login_attempts (
   state_hash TEXT PRIMARY KEY,
-  provider TEXT NOT NULL,
-  purpose TEXT NOT NULL CHECK (purpose IN ('login', 'link')),
+  provider TEXT NOT NULL DEFAULT 'google',
+  purpose TEXT NOT NULL DEFAULT 'login' CHECK (purpose IN ('login', 'link')),
   user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
   code_verifier TEXT CHECK (
     code_verifier IS NULL OR length(code_verifier) BETWEEN 43 AND 128

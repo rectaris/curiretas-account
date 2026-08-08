@@ -24,7 +24,7 @@
     "GOOGLE_CLIENT_ID": "537130532682-jfp7mnl31q1kfi5970cqlve4rb9j33h4.apps.googleusercontent.com",
     "GOOGLE_LOGIN_ENABLED": "true",
     "DISCORD_REDIRECT_URI": "https://accounts.curiretas.com/auth/discord/callback",
-    "DISCORD_CLIENT_ID": "",
+    "DISCORD_CLIENT_ID": "1535621545794347118",
     "DISCORD_LOGIN_ENABLED": "false"
   },
   "secrets": {

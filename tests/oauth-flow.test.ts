@@ -321,6 +321,33 @@ describe("Google OIDC and cross-host handoff", () => {
 });
 
 describe("multi-provider login and account linking", () => {
+  it("keeps Google attempt inserts from the previously deployed Worker compatible", async () => {
+    const stateHash = `legacy-${crypto.randomUUID()}`;
+    await env.DB.prepare(
+      `INSERT INTO oauth_login_attempts
+         (state_hash, code_verifier, nonce, return_path, created_at,
+          expires_at, consumed_at)
+       VALUES (?1, ?2, ?3, '/gakumastool/', ?4, ?5, NULL)`,
+    )
+      .bind(
+        stateHash,
+        "v".repeat(43),
+        "legacy-nonce-0123456789",
+        Date.now(),
+        Date.now() + 60_000,
+      )
+      .run();
+
+    const attempt = await env.DB.prepare(
+      `SELECT provider, purpose
+       FROM oauth_login_attempts
+       WHERE state_hash = ?1`,
+    )
+      .bind(stateHash)
+      .first<{ provider: string; purpose: string }>();
+    expect(attempt).toEqual({ provider: "google", purpose: "login" });
+  });
+
   it("rejects cross-account identities and a second identity for one provider", async () => {
     const now = Date.now();
     const firstUser = `first-${crypto.randomUUID()}`;

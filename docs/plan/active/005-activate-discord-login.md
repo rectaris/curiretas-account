@@ -1,6 +1,6 @@
 # Activate production Discord login.
 
-status: in_progress
+status: deferred
 task_types:
   - planning_docs
   - environment_data_flow
@@ -13,6 +13,7 @@ write_scope:
   - README.md
   - wrangler.jsonc
   - migrations/0003_multi_provider_identities.sql
+  - tests/oauth-flow.test.ts
   - docs/agent/PROJECT_ENVIRONMENT.md
   - docs/plan/plan.md
   - docs/plan/active/005-activate-discord-login.md
@@ -49,6 +50,7 @@ acceptance_focus:
   - migration compatibility
   - production authentication
 checked_summary_ja: Discordログインを本番環境で有効化する。
+completion_deferred_reason: Cloudflareに必須名DISCORD_CLIENT_SECRETが存在せず、資格情報らしい文字列がsecret名として露出したため、Discord側でのSecret再生成と正しい名前での再登録を待つ。
 
 ## Problem
 
@@ -90,7 +92,7 @@ owner's real-account confirmation.
 
 ## Tasks
 
-- [ ] Make migration 0003 compatible with the currently deployed Worker.
+- [x] Make migration 0003 compatible with the currently deployed Worker.
 - [ ] Set and validate the production Discord client configuration.
 - [ ] Confirm secret and route prerequisites without exposing credentials.
 - [ ] Apply the production migration and deploy the Worker.
@@ -98,3 +100,14 @@ owner's real-account confirmation.
 - [ ] Record the owner's real Discord login confirmation.
 
 ## Validation Notes
+
+- `npm run verify` passed with 17 Workers-runtime tests, including an insert in
+  the format used by the currently deployed Google-only Worker.
+- Static security checks, the active-plan manifest check, and
+  `git diff --check` passed before the production preflight.
+- Production preflight confirmed migration 0003 is pending and the account and
+  tool routes still return HTTP 200. No migration or Worker deployment ran.
+- Cloudflare does not list the required `DISCORD_CLIENT_SECRET` binding. It
+  lists an unexpected secret-like binding name, so activation is deferred until
+  the owner rotates the exposed Discord secret, removes the incorrect binding,
+  and registers the replacement under the required name.
