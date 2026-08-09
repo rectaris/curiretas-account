@@ -1,6 +1,6 @@
 # Update the generated agent workflow from Copier v0.5.0 to v1.1.2 without replacing repository-owned policy or plan history.
 
-status: in_progress
+status: checked
 task_types:
   - planning_docs
   - japanese_prose
@@ -111,8 +111,8 @@ passes.
 - [x] Apply Copier v1.1.2 through its non-destructive pre-v1 adoption helper.
 - [x] Review the complete update diff and preserve project-owned content.
 - [x] Confirm generated entrypoints and namespaced references are intact.
-- [ ] Run repository validation and record the results.
-- [ ] Archive this plan and commit the accepted update.
+- [x] Run repository validation and record the results.
+- [x] Commit the accepted workflow update and prepare this plan for archival.
 
 ## Validation Notes
 
@@ -137,3 +137,11 @@ passes.
   passed when run directly.
 - The completion gate correctly reported that the validated adoption must be
   committed before the repository can be reported complete.
+- The adopted workflow was committed as `5da6dde`. From that clean v1.1.2
+  state, the user-specified `uv run copier update --trust --defaults --vcs-ref
+  v1.1.2` command succeeded with `Keeping template version 1.1.2` and left no
+  Git diff.
+- `.project-agent-workflow/scripts/check-agent-completion.sh` passed after the
+  adoption commit.
+- No unresolved implementation, validation, security, or project-owned file
+  risk remains. The migration backup remains committed as recovery evidence.
