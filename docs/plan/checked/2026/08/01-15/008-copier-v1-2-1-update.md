@@ -1,6 +1,6 @@
 # Update the Copier-managed project agent workflow from v1.1.2 to v1.2.1 while preserving project-owned account policy and product behavior.
 
-status: in_progress
+status: checked
 task_types:
   - planning_docs
   - japanese_prose
@@ -98,8 +98,8 @@ profile boundary, and verify managed and product behavior.
 - [x] Commit the update plan and run Copier v1.2.1.
 - [x] Review conflicts, ownership boundaries, and generated references.
 - [x] Validate managed workflow, human-report behavior, and account product behavior.
-- [ ] Commit the update and confirm same-version idempotence.
-- [ ] Archive this plan and pass the completion gate.
+- [x] Commit the update and confirm same-version idempotence.
+- [x] Prepare this validated plan for archival and the final completion gate.
 
 ## Validation Notes
 
@@ -122,3 +122,10 @@ profile boundary, and verify managed and product behavior.
 - Managed static security, plan lint, and structure checks passed directly.
 - `npm run verify` passed type checks, ESLint, 20 Vitest tests, the local D1
   migration check, Vite build, and Wrangler deployment dry-run.
+- The accepted update was committed as `b3f3c7c`. From that clean state, the
+  same `uv run copier update --trust --defaults --vcs-ref v1.2.1` command
+  returned `Keeping template version 1.2.1` and left no Git diff.
+- `.project-agent-workflow/scripts/check-agent-completion.sh` passed from the
+  clean committed state.
+- No unresolved implementation, validation, ownership, security, public-path,
+  or local-report artifact risk remains.
