@@ -10,6 +10,7 @@ Build and maintain shared Curiretas accounts, authentication sessions, and autho
 
 - Project name: `Curiretas Account`
 - Primary language: `typescript`
+- Human report mode: `agent_select_local`
 - Planning style: `active_backlog_checked`
 - Local workflow modules: installed by default and activated by task routing
 - Codex helper agents: installed by default
@@ -40,6 +41,7 @@ Build and maintain shared Curiretas accounts, authentication sessions, and autho
 - Track non-trivial implementation work in `docs/plan/plan.md`.
 - Keep Copier-managed workflow files updateable; put domain-specific details in separate specs.
 - For mature repositories, follow `.project-agent-workflow/docs/agent/SPEC_COPIER_ADOPTION.md` before copying or updating template-managed files.
+- Treat a Copier update as incomplete until project-owned product code, policy, configuration, plan history, and repository-specific validation remain intact and unresolved conflicts, rejection files, and unclassified tracked-file deletion are absent.
 - Use Git for every coherent work unit.
 - Preserve user changes you did not make.
 - Prefer deterministic checks over prose-only rules.

@@ -1,9 +1,10 @@
 # Changes here will be overwritten by Copier.
-_commit: v1.1.2
+_commit: v1.2.1
 _src_path: ../temp_project
 ci_autofix_mode: disabled
 codex_hooks_mode: install_templates
 graph_memory_mode: disabled
+human_report_mode: agent_select_local
 linear_sync_mode: disabled
 mcp_policy_mode: disabled
 primary_language: typescript

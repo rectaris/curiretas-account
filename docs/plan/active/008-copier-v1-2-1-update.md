@@ -30,6 +30,7 @@ required_specs:
   - .project-agent-workflow/docs/agent/SPEC_GIT_WORKFLOW.md
   - .project-agent-workflow/docs/agent/SPEC_FILE_MANAGEMENT.md
   - .project-agent-workflow/docs/agent/SPEC_USER_COMMUNICATION.md
+  - .project-agent-workflow/docs/agent/SPEC_HUMAN_REPORTING.md
   - .project-agent-workflow/docs/agent/SPEC_DEVELOPMENT_FLOW.md
   - .project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md
   - .project-agent-workflow/docs/agent/SPEC_JAPANESE_TECH_WRITING.md
@@ -94,10 +95,30 @@ profile boundary, and verify managed and product behavior.
 
 ## Tasks
 
-- [ ] Commit the update plan and run Copier v1.2.1.
-- [ ] Review conflicts, ownership boundaries, and generated references.
-- [ ] Validate managed workflow, human-report behavior, and account product behavior.
+- [x] Commit the update plan and run Copier v1.2.1.
+- [x] Review conflicts, ownership boundaries, and generated references.
+- [x] Validate managed workflow, human-report behavior, and account product behavior.
 - [ ] Commit the update and confirm same-version idempotence.
 - [ ] Archive this plan and pass the completion gate.
 
 ## Validation Notes
+
+- `uv run copier update --trust --defaults --vcs-ref v1.2.1` completed and
+  normalized the fixed model fields in five existing seeded helper profiles.
+- The diff adds `evidence_synthesizer` and `fast_scoped_worker`. Existing helper
+  profiles changed only `model` and `model_reasoning_effort`; their descriptions,
+  instructions, and sandbox fields remained unchanged.
+- The update recorded `human_report_mode: agent_select_local`, added the managed
+  local-report policy and CLI, and left root policy, project specifications,
+  account product files, plans other than this update plan, and public settings
+  unchanged.
+- No unmerged path, conflict marker, reject file, or unexpected tracked-file
+  deletion was found.
+- The human-report CLI printed a valid example and assessed a safe one-status
+  progress input as `skip` with no generated HTML.
+- `python3 .project-agent-workflow/scripts/validate-changes.py --all` passed
+  Python and Shell syntax, Codex TOML, plan lint and formatting, changed-file
+  security, structure, and whitespace checks.
+- Managed static security, plan lint, and structure checks passed directly.
+- `npm run verify` passed type checks, ESLint, 20 Vitest tests, the local D1
+  migration check, Vite build, and Wrangler deployment dry-run.
