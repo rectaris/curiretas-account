@@ -106,8 +106,10 @@ Curiretasからログアウトすると、同じログインから作られた�
 
 ## エージェントワークフロー
 
-このリポジトリは`project-agent-workflow`の`v0.5.0`から初期化されています。
+このリポジトリは`project-agent-workflow`の`v1.1.2`を採用しています。
 
-実装前に`AGENTS.md`と`docs/agent/spec-index.yaml`を確認し、重要な作業は`docs/plan/`で追跡します。
+実装前に`AGENTS.md`、`.project-agent-workflow/AGENTS.md`、`.project-agent-workflow/docs/agent/spec-index.yaml`、`docs/agent/PROJECT_POLICY.md`を確認します。
+
+重要な作業は`docs/plan/`で追跡します。
 
 `.copier-answers.yml`は、将来`../temp_project`から`copier update`するためにGit管理します。

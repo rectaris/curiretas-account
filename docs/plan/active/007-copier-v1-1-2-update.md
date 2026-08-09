@@ -3,6 +3,7 @@
 status: in_progress
 task_types:
   - planning_docs
+  - japanese_prose
   - copier_adoption
   - environment_data_flow
   - security
@@ -17,6 +18,7 @@ write_scope:
   - .codex/
   - .github/
   - .project-agent-workflow/
+  - .project-agent-workflow-migration/
   - AGENTS.md
   - README.md
   - docs/agent/
@@ -28,26 +30,28 @@ context_files:
   - tests/
   - wrangler.jsonc
 required_specs:
-  - docs/agent/SPEC_VALIDATION.md
-  - docs/agent/SPEC_GIT_WORKFLOW.md
-  - docs/agent/SPEC_FILE_MANAGEMENT.md
-  - docs/agent/SPEC_USER_COMMUNICATION.md
-  - docs/agent/SPEC_DEVELOPMENT_FLOW.md
-  - docs/agent/SPEC_PLAN_WORKFLOW.md
-  - docs/agent/SPEC_COPIER_ADOPTION.md
-  - docs/agent/SPEC_ENVIRONMENT.md
+  - docs/agent/PROJECT_POLICY.md
+  - .project-agent-workflow/docs/agent/SPEC_VALIDATION.md
+  - .project-agent-workflow/docs/agent/SPEC_GIT_WORKFLOW.md
+  - .project-agent-workflow/docs/agent/SPEC_FILE_MANAGEMENT.md
+  - .project-agent-workflow/docs/agent/SPEC_USER_COMMUNICATION.md
+  - .project-agent-workflow/docs/agent/SPEC_DEVELOPMENT_FLOW.md
+  - .project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md
+  - .project-agent-workflow/docs/agent/SPEC_JAPANESE_TECH_WRITING.md
+  - .project-agent-workflow/docs/agent/SPEC_COPIER_ADOPTION.md
+  - .project-agent-workflow/docs/agent/SPEC_ENVIRONMENT.md
   - docs/agent/PROJECT_ENVIRONMENT.md
-  - docs/agent/SPEC_SECURITY.md
-  - docs/agent/SPEC_ORCHESTRATION.md
-  - docs/agent/SPEC_SKILL_AUTHORING.md
-  - docs/agent/SPEC_DECISION_AUDIT.md
+  - .project-agent-workflow/docs/agent/SPEC_SECURITY.md
+  - .project-agent-workflow/docs/agent/SPEC_ORCHESTRATION.md
+  - .project-agent-workflow/docs/agent/SPEC_SKILL_AUTHORING.md
+  - .project-agent-workflow/docs/agent/SPEC_DECISION_AUDIT.md
 validation:
   - npm run verify
-  - python3 scripts/security-static-check.py
-  - python3 scripts/lint-plan-docs.py
-  - python3 scripts/structure-map.py --check
-  - python3 scripts/validate-changes.py --all
-  - scripts/check-agent-completion.sh
+  - python3 .project-agent-workflow/scripts/security-static-check.py --managed
+  - python3 .project-agent-workflow/scripts/lint-plan-docs.py
+  - python3 .project-agent-workflow/scripts/structure-map.py --check
+  - python3 .project-agent-workflow/scripts/validate-changes.py --all
+  - .project-agent-workflow/scripts/check-agent-completion.sh
   - git diff --check
 acceptance:
   - Copier records v1.1.2 as the applied template revision without unresolved conflict markers or reject files.
@@ -76,9 +80,10 @@ passes.
 1. Confirm the target worktree and `../temp_project` v1.1.2 tag are clean and
    available.
 2. Run the user-specified `uv run copier update --trust --defaults --vcs-ref
-   v1.1.2` command.
-3. Run the generated legacy migration helper when it is present, then inspect
-   every changed, deleted, and added path.
+   v1.1.2` command and confirm that its pre-v1 safety gate leaves the repository
+   unchanged.
+3. Use v1.1.2's checked-out `adopt-to-namespaced-layout.py` path required by the
+   safety gate, then inspect every changed, deleted, and added path.
 4. Reject unresolved conflict markers or reject files. Preserve project-owned
    specs, product files, the deferred plan, and checked history.
 5. Verify root entrypoints and generated wrappers resolve to existing files in
@@ -90,7 +95,8 @@ passes.
 
 ## Decisions
 
-- Use the clean Git worktree as the recovery point for the direct Copier update.
+- Use the clean Git worktree as the recovery point for the requested update and
+  the required pre-v1 adoption operation.
 - The v1.1.2 tag at ../temp_project, recorded from current v0.5.0 in .copier-answers.yml supplies the requested update delta.
 - Accept the v1.1.2 namespaced layout while retaining project-specific files at
   their existing paths.
@@ -101,10 +107,33 @@ passes.
 
 ## Tasks
 
-- [ ] Apply Copier v1.1.2 and its generated migration helper.
-- [ ] Review the complete update diff and preserve project-owned content.
-- [ ] Confirm generated entrypoints and namespaced references are intact.
+- [x] Confirm that direct Copier update safely refuses the pre-v1 layout.
+- [x] Apply Copier v1.1.2 through its non-destructive pre-v1 adoption helper.
+- [x] Review the complete update diff and preserve project-owned content.
+- [x] Confirm generated entrypoints and namespaced references are intact.
 - [ ] Run repository validation and record the results.
 - [ ] Archive this plan and commit the accepted update.
 
 ## Validation Notes
+
+- The requested direct `copier update` exited before changing the destination
+  because v1.1.2 rejects smart-diff updates from pre-v1 layouts.
+- The v1.1.2 adoption helper completed from v0.5.0, recorded no modified or
+  unverified legacy CLI files, bridged 25 byte-identical CLI entrypoints, and
+  left no unresolved merge path, conflict marker, reject file, or unexpected
+  tracked-file deletion.
+- Project-owned authentication, environment, UI, external-service policy,
+  product files, deferred plan 005, and checked history remained unchanged.
+- Root routing now selects the managed specification index and routes account
+  work to the preserved project authentication specification through
+  `docs/agent/PROJECT_POLICY.md`.
+- `python3 .project-agent-workflow/scripts/validate-changes.py --all` passed
+  Shell and Python syntax, Codex TOML, plan lint and formatting, changed-file
+  security, external-service policy, structure, and whitespace checks.
+- `npm run verify` passed type checks, ESLint, 20 Vitest tests, local migration,
+  Vite build, and Wrangler deployment dry-run.
+- All nine managed skill directories passed the system skill quick validator,
+  and managed static security, plan lint, structure, and whitespace checks
+  passed when run directly.
+- The completion gate correctly reported that the validated adoption must be
+  committed before the repository can be reported complete.

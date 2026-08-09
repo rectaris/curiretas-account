@@ -30,16 +30,16 @@ Build and maintain shared Curiretas accounts, authentication sessions, and autho
 
 1. Follow this file first for repository-local behavior.
 2. Use parent workspace rules only for cross-repository coordination, security, or Git policy.
-3. Open `docs/agent/spec-index.yaml`.
+3. Open `.project-agent-workflow/docs/agent/spec-index.yaml`.
 4. Union the `required` docs from every matching route.
-5. Before editing, read `default_reads`, the required-doc union, and each `conditional` doc whose condition matches the task or touched files.
+5. Before editing, read `docs/agent/PROJECT_POLICY.md`, `default_reads`, the required-doc union, and each `conditional` doc whose condition matches the task or touched files.
 
 ## Operating Rules
 
 - Keep project-specific implementation rules in project-owned `docs/agent/PROJECT_*.md` files or other routed project specs.
 - Track non-trivial implementation work in `docs/plan/plan.md`.
 - Keep Copier-managed workflow files updateable; put domain-specific details in separate specs.
-- For mature repositories, follow `docs/agent/SPEC_COPIER_ADOPTION.md` before copying or updating template-managed files.
+- For mature repositories, follow `.project-agent-workflow/docs/agent/SPEC_COPIER_ADOPTION.md` before copying or updating template-managed files.
 - Use Git for every coherent work unit.
 - Preserve user changes you did not make.
 - Prefer deterministic checks over prose-only rules.
@@ -52,12 +52,12 @@ Build and maintain shared Curiretas accounts, authentication sessions, and autho
 - Record missing transcript or hook sources explicitly in run manifests.
 - Use run manifests, search, excerpts, and optional context compression before loading large raw logs.
 - Read `AGENTS.md`, `docs/agent/`, validation policy, and security policy directly; do not route normative instructions through compression.
-- When writing or editing Japanese prose, follow `docs/agent/SPEC_JAPANESE_TECH_WRITING.md`.
+- When writing or editing Japanese prose, follow `.project-agent-workflow/docs/agent/SPEC_JAPANESE_TECH_WRITING.md`.
 - Run decision audit before creating or materially updating active plans when meaningful design, storage, validation, lifecycle, security, or artifact-boundary choices remain open; keep the full audit out of `docs/plan/active`.
 - Use repo-local generic Codex skills as auxiliary workflow guidance; keep project-specific values in `docs/agent/PROJECT_*.md`, other project-owned specs, and `docs/agent/external-services.yaml`.
-- Before introducing a new domain or workflow label in design, investigation, remediation, causal-summary, or naming work, fix its concrete referent and preserve unresolved facts according to `docs/agent/SPEC_REFERENT_FIRST.md`; use the repo-local `define-referents-first` skill for the operational workflow. In chat naming work, show an unnamed referent and uncertainty stage before any candidate or controlled term.
-- Before submitting a substantive progress update, proposal, explanation, blocking report, or final summary, follow `docs/agent/SPEC_USER_COMMUNICATION.md` and use the repo-local `write-for-reader` skill for its operational workflow.
-- When creating or updating Codex skills, follow `docs/agent/SPEC_SKILL_AUTHORING.md`.
+- Before introducing a new domain or workflow label in design, investigation, remediation, causal-summary, or naming work, fix its concrete referent and preserve unresolved facts according to `.project-agent-workflow/docs/agent/SPEC_REFERENT_FIRST.md`; use the repo-local `define-referents-first` skill for the operational workflow. In chat naming work, show an unnamed referent and uncertainty stage before any candidate or controlled term.
+- Before submitting a substantive progress update, proposal, explanation, blocking report, or final summary, follow `.project-agent-workflow/docs/agent/SPEC_USER_COMMUNICATION.md` and use the repo-local `write-for-reader` skill for its operational workflow.
+- When creating or updating Codex skills, follow `.project-agent-workflow/docs/agent/SPEC_SKILL_AUTHORING.md`.
 
 ## CI Autofix Rules
 
@@ -74,3 +74,11 @@ Build and maintain shared Curiretas accounts, authentication sessions, and autho
 - State touched repositories.
 - State link or public-path changes.
 - Report validation run and commit status.
+
+<!-- project-agent-workflow:managed-core:start -->
+## Managed project-agent-workflow
+
+- Read `.project-agent-workflow/AGENTS.md` for generic workflow policy.
+- Keep the repository-specific rules in this root file authoritative when they are more specific.
+- Store new project facts outside `.project-agent-workflow/`.
+<!-- project-agent-workflow:managed-core:end -->

@@ -1,5 +1,5 @@
 # Changes here will be overwritten by Copier.
-_commit: v0.5.0
+_commit: v1.1.2
 _src_path: ../temp_project
 ci_autofix_mode: disabled
 codex_hooks_mode: install_templates
