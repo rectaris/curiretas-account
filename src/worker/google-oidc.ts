@@ -1,4 +1,5 @@
 import * as oauth from "oauth4webapi";
+import type { IdentityProvider } from "./identity-provider";
 
 const GOOGLE_ISSUER = "https://accounts.google.com";
 const GOOGLE_AUTHORIZATION_ENDPOINT =
@@ -17,33 +18,7 @@ const googleAuthorizationServer: oauth.AuthorizationServer = {
   token_endpoint_auth_methods_supported: ["client_secret_post"],
 };
 
-export type GoogleAuthorizationRequest = {
-  authorizationUrl: URL;
-  state: string;
-  codeVerifier: string;
-  nonce: string;
-};
-
-export type GoogleIdentity = {
-  subject: string;
-  displayName: string;
-};
-
-export type GoogleIdentityProvider = {
-  createAuthorizationRequest(input: {
-    clientId: string;
-    redirectUri: string;
-  }): Promise<GoogleAuthorizationRequest>;
-  exchangeAuthorizationCode(input: {
-    callbackUrl: URL;
-    clientId: string;
-    clientSecret: string;
-    redirectUri: string;
-    expectedState: string;
-    codeVerifier: string;
-    expectedNonce: string;
-  }): Promise<GoogleIdentity>;
-};
+export type GoogleIdentityProvider = IdentityProvider;
 
 const getClient = (clientId: string): oauth.Client => ({
   client_id: clientId,
@@ -75,6 +50,9 @@ export const googleIdentityProvider: GoogleIdentityProvider = {
   },
 
   async exchangeAuthorizationCode(input) {
+    if (!input.codeVerifier || !input.expectedNonce) {
+      throw new Error("Google login attempt did not include OIDC artifacts.");
+    }
     const client = getClient(input.clientId);
     const callbackParameters = oauth.validateAuthResponse(
       googleAuthorizationServer,

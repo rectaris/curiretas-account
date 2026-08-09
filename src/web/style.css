@@ -54,6 +54,11 @@ h1 {
   letter-spacing: -0.04em;
 }
 
+h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
 .lead {
   margin: 20px 0 28px;
   color: #665b57;
@@ -93,8 +98,16 @@ h1 {
     box-shadow 120ms ease;
 }
 
+.login-options .primary-button + .primary-button {
+  margin-top: 12px;
+}
+
 .primary-button {
-  display: block;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   border: 1px solid #a83f2b;
   color: #fff;
   background: #b94a33;
@@ -107,6 +120,12 @@ h1 {
   border: 1px solid #d7b8ad;
   color: #7d392b;
   background: #fff;
+}
+
+.discord-button {
+  border-color: #4e5bc4;
+  background: #5865f2;
+  box-shadow: 0 8px 20px rgb(88 101 242 / 22%);
 }
 
 .primary-button:hover,
@@ -124,6 +143,102 @@ h1 {
 .secondary-button:disabled {
   cursor: wait;
   opacity: 0.65;
+}
+
+.provider-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.provider-management {
+  margin-top: 28px;
+  padding-top: 26px;
+  border-top: 1px solid #eddbd3;
+}
+
+.provider-description {
+  margin: 8px 0 16px;
+  color: #665b57;
+  font-size: 0.9rem;
+  line-height: 1.7;
+}
+
+.provider-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.provider-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #eddbd3;
+  border-radius: 14px;
+  background: #fffaf7;
+}
+
+.provider-details {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.provider-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.provider-name {
+  font-weight: 750;
+}
+
+.provider-status,
+.provider-unavailable {
+  color: #786b66;
+  font-size: 0.8rem;
+}
+
+.login-history-badge {
+  padding: 3px 7px;
+  border-radius: 999px;
+  color: #7d392b;
+  background: #fff5f0;
+  font-size: 0.72rem;
+  font-weight: 750;
+}
+
+.discord-button .login-history-badge {
+  color: #3e49b2;
+  background: #f2f3ff;
+}
+
+.provider-action {
+  flex: none;
+  padding: 8px 11px;
+  border: 1px solid #d7b8ad;
+  border-radius: 10px;
+  color: #7d392b;
+  background: #fff;
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.provider-unlink {
+  color: #8a3026;
+}
+
+.provider-action:focus-visible {
+  outline: 3px solid #2d6cdf;
+  outline-offset: 2px;
 }
 
 .environment-note,
@@ -151,6 +266,16 @@ h1 {
   .account-card {
     padding: 28px 22px;
     border-radius: 22px;
+  }
+
+  .provider-item {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .provider-item form,
+  .provider-action {
+    width: 100%;
   }
 }
 

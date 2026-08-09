@@ -23,9 +23,21 @@
           <p class="status-label">セッションを確認しています</p>
         </div>
 
-        <a id="google-login-link" class="primary-button" href="/" hidden>
-          Googleでログイン
-        </a>
+        <div id="login-options" class="login-options" hidden>
+          <a id="google-login-link" class="primary-button" href="/" hidden>
+            <span>Googleでログイン</span>
+            <span class="login-history-badge" hidden>前回ログイン</span>
+          </a>
+          <a
+            id="discord-login-link"
+            class="primary-button discord-button"
+            href="/"
+            hidden
+          >
+            <span>Discordでログイン</span>
+            <span class="login-history-badge" hidden>前回ログイン</span>
+          </a>
+        </div>
 
         <form id="dev-login-form" action="/auth/dev/login" method="post" hidden>
           <button type="submit" class="primary-button">
@@ -36,6 +48,19 @@
         <button id="logout-button" class="secondary-button" type="button" hidden>
           ログアウト
         </button>
+
+        <section
+          id="provider-management"
+          class="provider-management"
+          aria-labelledby="provider-management-title"
+          hidden
+        >
+          <h2 id="provider-management-title">連携サービス</h2>
+          <p class="provider-description">
+            ログインに使うサービスを追加または解除できます。
+          </p>
+          <ul id="provider-list" class="provider-list"></ul>
+        </section>
 
         <p id="environment-note" class="environment-note"></p>
       </section>

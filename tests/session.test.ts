@@ -48,10 +48,11 @@ describe("account session Worker", () => {
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/u);
 
     const row = await env.DB.prepare(
-      "SELECT token_hash FROM sessions LIMIT 1",
-    ).first<{ token_hash: string }>();
+      "SELECT token_hash, session_group_id FROM sessions LIMIT 1",
+    ).first<{ token_hash: string; session_group_id: string | null }>();
     expect(row?.token_hash).toBe(await hashSessionToken(token));
     expect(row?.token_hash).not.toBe(token);
+    expect(row?.session_group_id).toMatch(/^[A-Za-z0-9_-]{43}$/u);
 
     const sessionResponse = await dispatch(
       new IncomingRequest("http://localhost/auth/session", {
@@ -63,7 +64,9 @@ describe("account session Worker", () => {
       user: {
         id: "local-development-user",
         displayName: "ローカル利用者",
+        lastLoginProvider: "development",
       },
+      linkedProviders: ["development"],
     });
   });
 
@@ -85,6 +88,7 @@ describe("account session Worker", () => {
       }),
     );
     expect(await sessionResponse.json()).toEqual({ authenticated: false });
+    expect(sessionResponse.headers.get("Set-Cookie")).toContain("Max-Age=0");
   });
 
   it("rejects cross-origin mutations", async () => {

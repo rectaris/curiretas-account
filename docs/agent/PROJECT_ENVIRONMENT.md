@@ -16,9 +16,13 @@
   storage.
 - Migrations live in `migrations/` and are applied to local storage with
   `npm run db:migrate:local`.
+- Session-group migrations must remain compatible with the previously deployed
+  Worker so production D1 can be migrated before the new Worker receives
+  traffic.
 - `.wrangler/`, `.dev.vars*`, `.env*`, build outputs, dependencies, and coverage are untracked.
-- Tests use an isolated D1 database and a test-only Google secret value. Tests
-  must not read an operator's real Google secret from the process environment.
+- Tests use an isolated D1 database and test-only Google and Discord secret
+  values. Tests must not read an operator's real provider secrets from the
+  process environment.
 
 ## Deployment Boundary
 
@@ -36,6 +40,11 @@
   only through approved public hosts.
 - Google login remains limited to Google Cloud test users while the OAuth app's
   publishing status is Testing.
+- Discord login is enabled after registering the exact production callback,
+  setting the client id, uploading `DISCORD_CLIENT_SECRET`, and applying the
+  production migration. The current deployment has passed automated account,
+  redirect, and route-boundary checks but still requires the owner's real
+  Discord authorization and post-login behavior check.
 
 ## Validation
 

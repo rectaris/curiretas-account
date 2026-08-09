@@ -1,25 +1,12 @@
 #!/usr/bin/env python3
-"""Parse Codex TOML configuration files."""
+"""Compatibility bridge to Copier-managed workflow."""
 
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 
-try:
-    import tomllib
-except ModuleNotFoundError:  # pragma: no cover - compatibility for Python < 3.11.
-    tomllib = None  # type: ignore[assignment]
 
-
-def main() -> int:
-    if tomllib is None:
-        print("codex toml check skipped: Python tomllib is unavailable")
-        return 0
-    for path in sorted(Path(".codex").glob("**/*.toml")):
-        tomllib.loads(path.read_text(encoding="utf-8"))
-    print("codex toml ok")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+managed = Path(__file__).resolve().parents[1] / ".project-agent-workflow/scripts/check-codex-toml.py"
+os.execv(sys.executable, [sys.executable, str(managed), *sys.argv[1:]])
