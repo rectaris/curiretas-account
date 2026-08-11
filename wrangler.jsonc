@@ -26,8 +26,8 @@
     "DISCORD_REDIRECT_URI": "https://accounts.curiretas.com/auth/discord/callback",
     "DISCORD_CLIENT_ID": "1535621545794347118",
     "DISCORD_LOGIN_ENABLED": "true",
-    "DISCORD_GUILD_MEMBERSHIP_ENABLED": "false",
-    "DISCORD_GUILD_ID": ""
+    "DISCORD_GUILD_MEMBERSHIP_ENABLED": "true",
+    "DISCORD_GUILD_ID": "1509836748509937764"
   },
   "secrets": {
     "required": [
