@@ -9,6 +9,9 @@ export default defineConfig({
   plugins: [
     cloudflareTest(async () => ({
       wrangler: { configPath: "./wrangler.dev.jsonc" },
+      additionalExports: {
+        DiscordGuildMembershipService: "WorkerEntrypoint",
+      },
       miniflare: {
         bindings: {
           ENVIRONMENT: "development",
@@ -22,6 +25,9 @@ export default defineConfig({
           DISCORD_CLIENT_ID: "test-discord-client",
           DISCORD_CLIENT_SECRET: "test-discord-secret",
           DISCORD_LOGIN_ENABLED: "false",
+          DISCORD_GUILD_MEMBERSHIP_ENABLED: "true",
+          DISCORD_GUILD_ID: "123456789012345678",
+          DISCORD_GUILD_BOT_TOKEN: "test.discord.bot-token_1234567890",
           TEST_MIGRATIONS: await readD1Migrations(
             resolve(import.meta.dirname, "migrations"),
           ),

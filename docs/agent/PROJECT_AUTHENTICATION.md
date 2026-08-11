@@ -17,6 +17,12 @@ This file defines the project-owned authentication and session boundary.
 - A login handoff stores only a hash of a one-time browser-visible code and
   transfers an account id, allowlisted return path, and server-created session
   group id from the account host to the tool host.
+- A Discord guild membership RPC credential contains only the allowlisted
+  `gakumastool` session cookie name and its opaque value. It contains no
+  caller-selected account or provider subject.
+- A Discord guild membership result contains a bounded outcome, the Curiretas
+  account id when a valid session established it, and validated Discord role
+  ids only when the configured guild currently reports membership.
 
 ## Invariants
 
@@ -73,18 +79,37 @@ This file defines the project-owned authentication and session boundary.
   migration never groups unrelated sessions.
 - Keep each external provider disabled unless its enable flag, client id, exact
   callback URI, and platform secret are all present.
+- Keep Discord guild membership lookup disabled unless its separate activation
+  flag, one valid guild snowflake, and the distinct Bot token secret are all
+  present and valid.
+- Validate the `gakumastool` session audience before resolving the account's
+  Discord external identity. Never accept an account id or Discord user id as
+  RPC authorization input.
+- Treat a missing Discord link and a current Discord `Unknown Member` 404 as
+  separate negative results. Treat invalid configuration, other or malformed
+  404 responses, oversized content,
+  timeouts, 401, 403, 429, 5xx, and request errors as unavailable and return no
+  positive membership evidence.
+- Keep `/auth/session`, Discord OAuth scope `identify`, callback behavior, and
+  provider-token disposal unchanged by guild membership lookup.
+- Do not persist Discord guild membership or role snapshots.
 
 ## Data Ownership
 
 - Only the account Worker may access the account D1 database.
 - Application data remains in each application repository and references only the stable account id when integration is added.
-- Application Workers must eventually validate sessions through a service binding rather than direct D1 access or public Worker-to-Worker HTTP.
+- Application Workers validate Discord-backed authorization evidence through
+  the named account-Worker Service Binding RPC rather than direct D1 access or
+  public Worker-to-Worker HTTP.
+- Consuming applications own the mapping from returned Discord role ids to
+  application roles and must fail closed when the RPC returns unavailable.
 
 ## Deferred Decisions
 
-- Account deletion, recovery, Discord server or role integration, approval
-  authorization, concurrent-session management, and audit retention require
-  later approved plans.
-- Application Workers will require an internal service-binding contract before
-  they enforce authentication or authorization.
+- Account deletion, recovery, approval authorization, concurrent-session
+  management, audit retention, Discord role mutation, and application-specific
+  role mapping require later approved plans.
+- Production Bot installation, guild selection, secret upload, activation,
+  consuming-Worker binding, deployment, and production verification require
+  explicit follow-up approval.
 - Legacy `github.io` and `workers.dev` hosts remain anonymous and must not receive cross-domain session synchronization.

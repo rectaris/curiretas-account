@@ -2,7 +2,7 @@
 
 Curiretasの公開サービスで共有するアカウントとログインセッションを管理するプロジェクトです。
 
-現在は、Googleログイン、Discordログイン、複数のログインサービスを追加・解除する画面と、`accounts.curiretas.com`から`curiretas.com/gakumastool/`へログイン状態を安全に引き渡す基盤まで実装しています。
+現在は、Googleログイン、Discordログイン、複数のログインサービスを追加・解除する画面、`accounts.curiretas.com`から`curiretas.com/gakumastool/`へログイン状態を安全に引き渡す基盤、Discordサーバー所属情報をアプリWorkerへ渡す非公開RPCまで実装しています。
 Googleログインは公開環境で有効ですが、Google CloudがTesting状態の間は登録済みテストユーザーだけが利用できます。
 
 Discordログインも公開環境で有効です。
@@ -22,9 +22,10 @@ Discordログインも公開環境で有効です。
 - ホストごとに分離した30日間のログインセッション
 - 同じログインから作られたアカウント画面とツールの連動ログアウト
 - 1回だけ利用できるコードによるツール側へのログイン引き渡し
+- アカウントをサーバー側で特定するDiscordサーバー所属確認RPC
 - ログイン状態を確認する日本語画面
 
-パスワード、メール認証、Discordのサーバーやロールとの連携、権限、投稿承認、アプリデータ同期はまだ含みません。
+パスワード、メール認証、Discordロールからアプリ権限への対応付け、投稿承認、アプリデータ同期はまだ含みません。
 公開中のツールはログインせずに利用できます。
 
 ## ローカル開発
@@ -52,6 +53,35 @@ DISCORD_CLIENT_SECRET=取得したClient Secret
 ```
 
 Discordには`identify`だけを要求し、メールアドレス、サーバー一覧、外部サービス一覧、Bot権限は要求しません。
+
+## Discordサーバー所属確認RPC
+
+`DiscordGuildMembershipService.resolveDiscordGuildMembership`は、Cloudflare Service Bindingからだけ呼び出す非公開RPCです。
+呼び出し側は`gakumastool`用Cookieの名前と値だけを渡し、アカウントIDやDiscordユーザーIDを指定できません。
+アカウントWorkerはセッションからアカウントIDを特定し、そのアカウントに保存済みのDiscord外部IDだけを使用して、設定された1つのDiscordサーバーへ現在の所属情報を問い合わせます。
+
+RPCは、無効なセッション、Discord未連携、サーバー未所属、所属中、Discordを利用できない状態を区別します。
+有効なセッションではCuriretasのアカウントIDを返し、所属中の場合だけ検証済みのDiscordロールIDも返します。
+DiscordユーザーID、Cookie、セッショントークン、Botトークン、OAuthトークン、表示名は返しません。
+Discordの所属情報とロール情報はD1へ保存しません。
+
+この機能は`DISCORD_GUILD_MEMBERSHIP_ENABLED=false`で無効になっています。
+対象サーバーは`DISCORD_GUILD_ID`で設定し、BotトークンはOAuth用の`DISCORD_CLIENT_SECRET`とは別のCloudflare Secretである`DISCORD_GUILD_BOT_TOKEN`へ保存します。
+有効化設定が`true`でも対象サーバーまたはBotトークンが不正な場合、RPCは所属証拠を返しません。
+ローカルテストはテスト専用値と差し替えたDiscord応答を使用するため、実際のDiscordや管理者のSecretへ接続しません。
+
+本番で有効にする作業は、この実装には含まれません。
+管理者は別途、対象サーバーへのBot追加、Botトークンの登録、対象サーバーIDの設定、有効化、利用側WorkerのService Bindingとロール対応付け、検証、デプロイを順に実施します。
+Botトークンは値をコマンド引数やチャットへ記載せず、次のコマンドの対話入力で登録します。
+
+```sh
+npx wrangler secret put DISCORD_GUILD_BOT_TOKEN
+```
+
+このコマンドはWorkerの新しいバージョンを直ちにデプロイするため、実行時期を確認してから使用します。
+問題が発生した場合は`DISCORD_GUILD_MEMBERSHIP_ENABLED=false`へ戻して再デプロイします。
+所属情報を保存しないため、無効化時にD1の削除作業はありません。
+Bot資格情報を失効させる場合は、Discord側でトークンの再発行またはBotの削除も別途行います。
 
 ## 本番URL
 

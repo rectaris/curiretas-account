@@ -131,6 +131,22 @@ export const listLinkedProviders = async (
   });
 };
 
+export const findLinkedDiscordSubject = async (
+  db: D1Database,
+  userId: string,
+): Promise<string | null> => {
+  const row = await db
+    .prepare(
+      `SELECT provider_subject
+       FROM external_identities
+       WHERE user_id = ?1 AND provider = 'discord'
+       LIMIT 1`,
+    )
+    .bind(userId)
+    .first<{ provider_subject: string }>();
+  return row?.provider_subject ?? null;
+};
+
 export const revokeSessionGroup = async (
   db: D1Database,
   tokenHash: string,

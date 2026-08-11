@@ -1,7 +1,6 @@
 # Activate production Discord login.
 
-status: deferred
-completion_deferred_reason: Waiting for the owner to complete Discord authorization with a real account and confirm the post-login account, session, and anonymous login-button marker behavior.
+status: checked
 task_types:
   - planning_docs
   - product_logic
@@ -121,7 +120,7 @@ owner's real-account confirmation.
 - [x] Apply the production migration and deploy the Worker.
 - [x] Complete automated public checks through the Discord authorization page.
 - [x] Move the previous-login marker to the anonymous provider login buttons.
-- [ ] Record the owner's real Discord login confirmation.
+- [x] Record the owner's real Discord login confirmation.
 
 ## Validation Notes
 
@@ -174,3 +173,6 @@ owner's real-account confirmation.
 - Existing browsers have no preference cookie until their first successful
   Google or Discord login after this deployment. The owner must complete that
   login and then log out to confirm the naturally created marker.
+- On 2026-08-11, the owner reported completing a real-account Discord login and
+  confirmed the account page, session persistence, logout, and the anonymous
+  `前回ログイン` marker. No plan acceptance item or deferred work remains.

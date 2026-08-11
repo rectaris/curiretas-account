@@ -28,6 +28,9 @@ const oauthEnv = {
   DISCORD_CLIENT_ID: "test-discord-client",
   DISCORD_CLIENT_SECRET: "test-discord-secret",
   DISCORD_LOGIN_ENABLED: "true",
+  DISCORD_GUILD_MEMBERSHIP_ENABLED: "false",
+  DISCORD_GUILD_ID: "",
+  DISCORD_GUILD_BOT_TOKEN: "test.discord.bot-token_1234567890",
 } satisfies Env;
 
 const readCookie = (response: Response): string => {

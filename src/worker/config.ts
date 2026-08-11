@@ -15,6 +15,17 @@ export type AccountRuntimeConfig = {
   providers: Record<OAuthProviderName, OAuthProviderRuntimeConfig>;
 };
 
+export type DiscordGuildMembershipRuntimeConfig =
+  | { enabled: false }
+  | {
+      enabled: true;
+      guildId: string;
+      botToken: string;
+    };
+
+const DISCORD_SNOWFLAKE_PATTERN = /^[1-9]\d{0,19}$/u;
+const DISCORD_BOT_TOKEN_PATTERN = /^[A-Za-z0-9._-]{20,256}$/u;
+
 const isLoopbackHostname = (hostname: string): boolean =>
   hostname === "localhost" ||
   hostname === "127.0.0.1" ||
@@ -53,6 +64,26 @@ const readCallbackUri = (
 
 const readOptionalString = (value: unknown): string =>
   typeof value === "string" ? value.trim() : "";
+
+export const getDiscordGuildMembershipRuntimeConfig = (
+  env: Env,
+): DiscordGuildMembershipRuntimeConfig => {
+  if (env.DISCORD_GUILD_MEMBERSHIP_ENABLED !== "true") {
+    return { enabled: false };
+  }
+
+  const guildId = readOptionalString(env.DISCORD_GUILD_ID);
+  const botToken = readOptionalString(env.DISCORD_GUILD_BOT_TOKEN);
+  if (!DISCORD_SNOWFLAKE_PATTERN.test(guildId)) {
+    throw new Error("DISCORD_GUILD_ID must be a Discord snowflake.");
+  }
+  if (!DISCORD_BOT_TOKEN_PATTERN.test(botToken)) {
+    throw new Error(
+      "DISCORD_GUILD_BOT_TOKEN must be a valid Bot token binding.",
+    );
+  }
+  return { enabled: true, guildId, botToken };
+};
 
 export const getAccountRuntimeConfig = (env: Env): AccountRuntimeConfig => {
   const accountOrigin = readOrigin(env.ACCOUNT_ORIGIN, "ACCOUNT_ORIGIN");
