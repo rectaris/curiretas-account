@@ -13,7 +13,6 @@ import {
 const DISCORD_API_ORIGIN = "https://discord.com";
 const DISCORD_API_VERSION = "v10";
 const DISCORD_RESPONSE_LIMIT_BYTES = 32 * 1024;
-const DISCORD_ROLE_LIMIT = 100;
 const DISCORD_TIMEOUT_MS = 3_000;
 const DISCORD_SNOWFLAKE_PATTERN = /^[1-9]\d{0,19}$/u;
 const ACCOUNT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/u;
@@ -108,7 +107,7 @@ const parseMemberRoles = (value: unknown, userId: string): string[] => {
   if (!isRecord(value) || !isRecord(value.user) || value.user.id !== userId) {
     throw new Error("Discord returned a member for an unexpected user.");
   }
-  if (!Array.isArray(value.roles) || value.roles.length > DISCORD_ROLE_LIMIT) {
+  if (!Array.isArray(value.roles)) {
     throw new Error("Discord returned an invalid role list.");
   }
 

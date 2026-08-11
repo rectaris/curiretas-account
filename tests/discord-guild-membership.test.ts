@@ -196,6 +196,23 @@ describe("Discord guild membership RPC", () => {
     expect(serialized).not.toContain("must-not-be-returned");
   });
 
+  it("accepts a valid role list above the former arbitrary limit", async () => {
+    const roleIds = Array.from({ length: 101 }, (_, index) =>
+      (500_000_000_000_000_000n + BigInt(index)).toString(),
+    );
+
+    await expect(
+      getDiscordGuildMember(
+        GUILD_ID,
+        DISCORD_USER_ID,
+        BOT_TOKEN,
+        createProviderFetch(() =>
+          memberResponse(DISCORD_USER_ID, roleIds),
+        ).providerFetch,
+      ),
+    ).resolves.toEqual({ outcome: "guild-member", roleIds });
+  });
+
   it("distinguishes an absent Discord link without contacting Discord", async () => {
     const seeded = await seedAccount();
     const { providerFetch, requests } = createProviderFetch(() =>
@@ -280,16 +297,6 @@ describe("Discord guild membership RPC", () => {
     [
       "duplicate roles",
       () => memberResponse(DISCORD_USER_ID, [ROLE_ID, ROLE_ID]),
-    ],
-    [
-      "too many roles",
-      () =>
-        memberResponse(
-          DISCORD_USER_ID,
-          Array.from({ length: 101 }, (_, index) =>
-            (500_000_000_000_000_000n + BigInt(index)).toString(),
-          ),
-        ),
     ],
     [
       "oversized declared body",
