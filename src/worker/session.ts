@@ -7,6 +7,11 @@ const PRODUCTION_SESSION_SECONDS = 30 * 24 * 60 * 60;
 const LAST_LOGIN_PROVIDER_SECONDS = 365 * 24 * 60 * 60;
 const textEncoder = new TextEncoder();
 
+export type ToolSessionCookie = Readonly<{
+  name: string;
+  value: string;
+}>;
+
 const bytesToBase64Url = (bytes: Uint8Array): string => {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -118,6 +123,22 @@ export const readSessionToken = (
     request,
     getSessionCookieName(environment, audience),
   );
+};
+
+export const readToolSessionCookieValue = (
+  credential: ToolSessionCookie,
+  environment: string,
+): string | null => {
+  if (
+    typeof credential !== "object" ||
+    credential === null ||
+    Object.keys(credential).length !== 2 ||
+    credential.name !== getSessionCookieName(environment, "gakumastool") ||
+    !/^[A-Za-z0-9_-]{43}$/u.test(credential.value)
+  ) {
+    return null;
+  }
+  return credential.value;
 };
 
 export const getDevelopmentSessionExpiry = (now: number): number =>

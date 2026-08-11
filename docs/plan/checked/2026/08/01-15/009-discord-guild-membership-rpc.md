@@ -1,7 +1,6 @@
 # Expose Discord guild membership evidence through a private Worker RPC.
 
-status: deferred
-completion_deferred_reason: Waiting for explicit implementation approval and the owner-selected Discord guild and Bot activation values; no external Discord or production Cloudflare mutation is authorized by this planning task.
+status: checked
 task_types:
   - planning_docs
   - product_logic
@@ -10,7 +9,7 @@ task_types:
   - japanese_prose
 review_class: C
 human_design_required: yes
-human_approval_status: pending
+human_approval_status: approved
 write_scope:
   - README.md
   - wrangler.jsonc
@@ -164,11 +163,25 @@ session contract.
 
 ## Tasks
 
-- [ ] Add fail-closed guild-membership configuration and generated binding types.
-- [ ] Add the linked Discord identity lookup and bounded Discord member client.
-- [ ] Add the private `resolveDiscordGuildMembership` RPC entrypoint.
-- [ ] Cover authentication, membership, provider failure, and privacy boundaries with Workers-runtime tests.
-- [ ] Update authentication, environment, and operator documentation.
-- [ ] Run the complete local validation set and record results.
+- [x] Add fail-closed guild-membership configuration and generated binding types.
+- [x] Add the linked Discord identity lookup and bounded Discord member client.
+- [x] Add the private `resolveDiscordGuildMembership` RPC entrypoint.
+- [x] Cover authentication, membership, provider failure, and privacy boundaries with Workers-runtime tests.
+- [x] Update authentication, environment, and operator documentation.
+- [x] Run the complete local validation set and record results.
 
 ## Validation Notes
+
+- 2026-08-11: `npm run verify` passed, including generated-type checks,
+  TypeScript, ESLint, 43 Workers-runtime tests, local D1 migration validation,
+  Vite builds, and the Wrangler deployment dry-run.
+- 2026-08-11:
+  `python3 .project-agent-workflow/scripts/security-static-check.py --changed`
+  passed.
+- 2026-08-11: `python3 .project-agent-workflow/scripts/lint-plan-docs.py`
+  and `git diff --check` passed.
+- Production Bot installation, guild selection, secret upload, activation,
+  consuming-Worker configuration, deployment, and production verification were
+  intentionally not performed and remain separate explicitly approved work.
+- The membership activation gate remains false, and this implementation adds
+  no D1 migration or persisted Discord membership data.

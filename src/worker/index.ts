@@ -18,6 +18,7 @@ import {
   type SessionAudience,
 } from "./config";
 import { discordIdentityProvider } from "./discord-oauth";
+export { DiscordGuildMembershipService } from "./discord-guild-membership";
 import { googleIdentityProvider } from "./google-oidc";
 import type {
   IdentityProvider,

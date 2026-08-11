@@ -23,6 +23,9 @@
 - Tests use an isolated D1 database and test-only Google and Discord secret
   values. Tests must not read an operator's real provider secrets from the
   process environment.
+- Discord guild membership tests use a test-only guild id and Bot token plus an
+  injected Discord fetch implementation. They must not contact Discord or read
+  an operator's Bot token.
 
 ## Deployment Boundary
 
@@ -45,6 +48,18 @@
   production migration. The current deployment has passed automated account,
   redirect, and route-boundary checks but still requires the owner's real
   Discord authorization and post-login behavior check.
+- Discord guild membership lookup remains disabled by
+  `DISCORD_GUILD_MEMBERSHIP_ENABLED=false`. `DISCORD_GUILD_ID` is the non-secret
+  target guild setting, and `DISCORD_GUILD_BOT_TOKEN` is a required Cloudflare
+  secret distinct from the OAuth `DISCORD_CLIENT_SECRET`.
+- Production membership activation requires separate approval for Bot
+  installation, the owner-selected guild id, Bot secret upload, the activation
+  flag, the consuming Worker's named Service Binding and role mapping,
+  deployment, and production verification.
+- Roll back membership authorization by setting
+  `DISCORD_GUILD_MEMBERSHIP_ENABLED=false` and redeploying. No D1 cleanup is
+  needed because the Worker does not persist guild membership or role data;
+  revoke or replace the Bot credential separately when required.
 
 ## Validation
 
