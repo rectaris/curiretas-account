@@ -11,3 +11,4 @@ id	path
 005	docs/plan/checked/2026/08/01-15/005-activate-discord-login.md
 009	docs/plan/checked/2026/08/01-15/009-discord-guild-membership-rpc.md
 010	docs/plan/checked/2026/08/01-15/010-address-pr-3-review.md
+011	docs/plan/checked/2026/08/01-15/011-correct-discord-membership-activation.md

@@ -48,14 +48,16 @@
   production migration. The current deployment has passed automated account,
   redirect, and route-boundary checks but still requires the owner's real
   Discord authorization and post-login behavior check.
-- Discord guild membership lookup remains disabled by
-  `DISCORD_GUILD_MEMBERSHIP_ENABLED=false`. `DISCORD_GUILD_ID` is the non-secret
+- Discord guild membership lookup is enabled by
+  `DISCORD_GUILD_MEMBERSHIP_ENABLED=true`. `DISCORD_GUILD_ID` is the non-secret
   target guild setting, and `DISCORD_GUILD_BOT_TOKEN` is a required Cloudflare
   secret distinct from the OAuth `DISCORD_CLIENT_SECRET`.
-- Production membership activation requires separate approval for Bot
-  installation, the owner-selected guild id, Bot secret upload, the activation
-  flag, the consuming Worker's named Service Binding and role mapping,
-  deployment, and production verification.
+- The Discord Bot is installed in the production guild.
+- Application button visibility changed according to Discord permissions in production.
+- This observation supports the inference that Discord guild role retrieval and consuming-application permission evaluation are active in production.
+- Future changes to the selected guild, Bot credential, activation flag,
+  consuming Worker's named Service Binding or role mapping, or related
+  deployments require coordinated approval and production verification.
 - Roll back membership authorization by setting
   `DISCORD_GUILD_MEMBERSHIP_ENABLED=false` and redeploying. No D1 cleanup is
   needed because the Worker does not persist guild membership or role data;
