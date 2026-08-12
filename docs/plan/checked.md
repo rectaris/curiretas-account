@@ -10,3 +10,4 @@ id	path
 008	docs/plan/checked/2026/08/01-15/008-copier-v1-2-1-update.md
 005	docs/plan/checked/2026/08/01-15/005-activate-discord-login.md
 009	docs/plan/checked/2026/08/01-15/009-discord-guild-membership-rpc.md
+010	docs/plan/checked/2026/08/01-15/010-address-pr-3-review.md
