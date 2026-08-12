@@ -104,12 +104,15 @@ This file defines the project-owned authentication and session boundary.
 - Consuming applications own the mapping from returned Discord role ids to
   application roles and must fail closed when the RPC returns unavailable.
 
+## Confirmed Bot and Button Behavior
+
+- The Discord Bot is installed in the production guild.
+- Application button visibility changed according to Discord permissions in production.
+- This observation supports the inference that Discord guild role retrieval and consuming-application permission evaluation are active in production.
+
 ## Deferred Decisions
 
 - Account deletion, recovery, approval authorization, concurrent-session
-  management, audit retention, Discord role mutation, and application-specific
-  role mapping require later approved plans.
-- Production Bot installation, guild selection, secret upload, activation,
-  consuming-Worker binding, deployment, and production verification require
-  explicit follow-up approval.
+  management, audit retention, and Discord role mutation require later approved
+  plans.
 - Legacy `github.io` and `workers.dev` hosts remain anonymous and must not receive cross-domain session synchronization.

@@ -60,9 +60,15 @@ external_services:
     connection: "GitHub CLI"
     authentication: platform
     credential_reference: "vault:gh-cli-session"
+    # pull_request_metadata means reading a pull request number, title, URL, state, base branch, and head branch from GitHub.
+    # pull_request_patch means reading changed file paths and patch hunks for one pull request from GitHub.
+    # pull_request_review_threads means reading review comment bodies, file and line anchors, resolution state, and outdated state for one pull request from GitHub.
     allowed_reads:
       - repository_existence
       - authenticated_identity
+      - pull_request_metadata
+      - pull_request_patch
+      - pull_request_review_threads
     allowed_writes:
       - create_public_repository
       - push_curiretas_account_history
