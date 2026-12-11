@@ -37,7 +37,7 @@ Build and maintain shared Curiretas accounts, authentication sessions, and autho
 ## Operating Rules
 
 - Keep project-specific implementation rules in project-owned `docs/agent/PROJECT_*.md` files or other routed project specs.
-- Track non-trivial implementation work in `docs/plan/plan.md`.
+- Record new repository work as an Issue, a pull request, and a completion record under project-owned `docs/work-log/`, following `.project-agent-workflow/docs/agent/SPEC_WORK_LOG.md`. Existing numbered plans under project-owned `docs/plan/` are pre-migration records; keep their lifecycle under the managed plan workflow and do not create new numbered plans for new work.
 - Keep Copier-managed workflow files updateable; put domain-specific details in separate specs.
 - For mature repositories, follow `.project-agent-workflow/docs/agent/SPEC_COPIER_ADOPTION.md` before copying or updating template-managed files.
 - Use Git for every coherent work unit.
