@@ -1,10 +1,12 @@
 # Changes here will be overwritten by Copier.
-_commit: v1.2.1
-_src_path: ../temp_project
+_commit: v1.6.0
+_src_path: https://github.com/rectaris/temp_project.git
 ci_autofix_mode: disabled
 codex_hooks_mode: install_templates
+external_access_profile: restricted
 graph_memory_mode: disabled
 human_report_mode: agent_select_local
+human_report_shared_mode: disabled
 linear_sync_mode: disabled
 mcp_policy_mode: disabled
 primary_language: typescript
@@ -13,3 +15,4 @@ project_purpose: Build and maintain shared Curiretas accounts, authentication se
     and authorization contracts.
 project_slug: curiretas-account
 skillspector_mode: disabled
+template_feedback_mode: agent_select_local

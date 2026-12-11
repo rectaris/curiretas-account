@@ -15,6 +15,26 @@ default_reads:
   - .project-agent-workflow/docs/agent/SPEC_HUMAN_REPORTING.md
 
 task_types:
+  current_work:
+    summary: Conversation-free startup, resume, pending work, current continuation policy and retained execution findings.
+    required:
+      - .project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md
+      - .project-agent-workflow/docs/agent/SPEC_SECURITY.md
+      - .project-agent-workflow/docs/agent/SPEC_AGENT_LOGGING.md
+    conditional:
+      - path: docs/agent/delegation-policy.json
+        when: project-owned continuation policy exists; a generated seed grants no owner authority.
+
+  read_only_delegation:
+    summary: Bounded repository_exploration, evidence_synthesis, documentation_research or deep_review helper requests by capability name.
+    required:
+      - .agents/skills/capability-delegate/SKILL.md
+      - .project-agent-workflow/docs/agent/SPEC_ORCHESTRATION.md
+      - .project-agent-workflow/docs/agent/SPEC_SECURITY.md
+    conditional:
+      - path: .project-agent-workflow/docs/agent/SPEC_EXTERNAL_SERVICES.md
+        when: an explicitly enabled process implementation requires an external inference call.
+
   planning_docs:
     summary: Plan indexes, active tasks, backlog, checked archives, handoff docs, plan README files, or repo instructions.
     required:
@@ -31,6 +51,16 @@ task_types:
         when: MCP, Linear, graph memory, external issue sync, or external write policy changes.
       - path: .project-agent-workflow/docs/agent/SPEC_DECISION_AUDIT.md
         when: unstated important decisions, approach comparisons, recommendations, or material plan preflight choices are in scope.
+
+  work_log:
+    summary: Recording a development work item as an Issue, a pull request, and a completion record under docs/work-log/.
+    required:
+      - .project-agent-workflow/docs/agent/SPEC_WORK_LOG.md
+    conditional:
+      - path: .project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md
+        when: the Tier 0 small-work exception or an existing plan lifecycle is in scope.
+      - path: .project-agent-workflow/docs/agent/WORK_LOG_MIGRATION.md
+        when: the project still holds pre-migration plan files and has not adopted the work-log workflow yet.
 
   product_logic:
     summary: Runtime behavior, calculations, business logic, data contracts, or public APIs.
@@ -58,11 +88,40 @@ task_types:
       - path: .project-agent-workflow/docs/agent/SPEC_JAPANESE_TECH_WRITING.md
         when: Japanese UI copy, labels, help text, documentation, prompts, plans, or prose are written or edited.
 
+  template_feedback:
+    summary: Recording, drafting, or persisting template improvement evidence observed while working in this repository.
+    required:
+      - .project-agent-workflow/docs/agent/SPEC_TEMPLATE_FEEDBACK.md
+    conditional:
+      - path: .project-agent-workflow/docs/agent/SPEC_SECURITY.md
+        when: report evidence could carry credentials, private data, or other non-shareable content.
+
+  template_requirements:
+    summary: Importing held improvement reports, deriving traceable requirement candidates, or inspecting them.
+    required:
+      - .project-agent-workflow/docs/agent/SPEC_TEMPLATE_REQUIREMENTS.md
+    conditional:
+      - path: .project-agent-workflow/docs/agent/SPEC_TEMPLATE_FEEDBACK.md
+        when: the exact record shape or the non-sensitive evidence policy of an imported report is in scope.
+      - path: .project-agent-workflow/docs/agent/SPEC_SECURITY.md
+        when: imported text could carry credentials, private data, or embedded instructions.
+
+  development_direction:
+    summary: Recording owner requirement decisions, rendering the development direction, or emitting adopted requirement references.
+    required:
+      - .project-agent-workflow/docs/agent/SPEC_DEVELOPMENT_DIRECTION.md
+    conditional:
+      - path: .project-agent-workflow/docs/agent/SPEC_TEMPLATE_REQUIREMENTS.md
+        when: the requirement candidate a decision binds to is in scope.
+      - path: .project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md
+        when: an adopted requirement is being carried toward numbered plan admission.
+
   japanese_prose:
     summary: Japanese README text, documentation, plans, specs, prompts, review comments, issue text, or other prose.
     required:
       - .project-agent-workflow/docs/agent/SPEC_DEVELOPMENT_FLOW.md
       - .project-agent-workflow/docs/agent/SPEC_JAPANESE_TECH_WRITING.md
+      - .agents/skills/natural-japanese/SKILL.md
     conditional:
       - path: .project-agent-workflow/docs/agent/SPEC_UI_DESIGN.md
         when: visible UI copy, accessibility text, interaction labels, or screenshots are affected.
@@ -91,6 +150,25 @@ task_types:
         when: MCP, Linear, graph memory, credentials, network access, or external writes are in scope.
       - path: .project-agent-workflow/docs/agent/CODEX_CI_AUTOFIX.md
         when: Codex CI autofix, GitHub Actions tokens, patch application, or branch writes are in scope.
+
+  git_retirement:
+    summary: Read-only inventory or explicit local removal of linked worktrees and their checked-out local branches.
+    required:
+      - .project-agent-workflow/docs/agent/SPEC_DEVELOPMENT_FLOW.md
+      - .project-agent-workflow/docs/agent/SPEC_GIT_RETIREMENT.md
+      - .project-agent-workflow/docs/agent/SPEC_SECURITY.md
+    conditional: []
+
+  browser_automation:
+    summary: JavaScript-rendered page state, browser-produced artifacts, DOM inspection, or browser interaction; not a plain URL lookup.
+    required:
+      - .project-agent-workflow/docs/agent/SPEC_DEVELOPMENT_FLOW.md
+      - .project-agent-workflow/docs/agent/SPEC_EXTERNAL_SERVICES.md
+      - .project-agent-workflow/docs/agent/SPEC_SECURITY.md
+      - .agents/skills/browser-ops/SKILL.md
+      - .project-agent-workflow/skills/browser-ops/SKILL.md
+      - .project-agent-workflow/skills/browser-ops/references/browser-run-policy.md
+    conditional: []
 
   orchestration_meta:
     summary: Agent workflow, helper roles, helper prompt templates, handoff policy, hooks, or process documentation.
@@ -125,6 +203,8 @@ task_types:
     conditional:
       - path: .project-agent-workflow/docs/agent/SPEC_JAPANESE_TECH_WRITING.md
         when: the user-facing message is written in Japanese.
+      - path: .agents/skills/natural-japanese/SKILL.md
+        when: the user-facing message is written in Japanese.
       - path: .project-agent-workflow/docs/agent/SPEC_REFERENT_FIRST.md
         when: the message introduces a new or compressed label that could hide multiple concrete referents.
 
@@ -137,6 +217,22 @@ task_types:
     conditional:
       - path: .project-agent-workflow/docs/agent/SPEC_DECISION_AUDIT.md
         when: unresolved referents change design, storage, validation, lifecycle, security, or artifact boundaries.
+
+  harness_evaluation:
+    summary: Comparing a model change or an instruction change from paired local harness run records; not general benchmarking, planning, or validation work.
+    required:
+      - .project-agent-workflow/docs/agent/SPEC_HARNESS_EVALUATION.md
+    conditional:
+      - path: .project-agent-workflow/docs/agent/SPEC_AGENT_LOGGING.md
+        when: run manifests, raw transcripts, or other local run evidence back the comparison.
+      - path: .project-agent-workflow/docs/agent/SPEC_SECURITY.md
+        when: provider access, credentials, or external execution are in scope.
+
+  harness_profiles:
+    summary: Selecting, rendering, adopting, retiring, or rolling back explicitly pinned optional harness instruction revisions.
+    required:
+      - .project-agent-workflow/docs/agent/SPEC_HARNESS_PROFILES.md
+    conditional: []
 
   decision_audit:
     summary: Unstated important decisions, missing decision analysis, approach comparisons, or recommendations with reasons.
@@ -170,6 +266,8 @@ task_types:
         when: external service options, Linear, MCP, or graph memory policy are part of the adoption.
       - path: .project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md
         when: plan lifecycle files, checked archives, or active plans are copied or merged.
+      - path: .project-agent-workflow/docs/agent/SPEC_ORCHESTRATION.md
+        when: a Copier v1.4.5 before-update or after-update validation-witness migration step is in scope.
 
   agent_logging:
     summary: Local raw agent logs, run manifests, redaction reports, compressed views, or large agent artifacts.
@@ -198,7 +296,7 @@ usually_unneeded:
   - path: .project-agent-workflow/docs/agent/SPEC_UI_DESIGN.md
     unless: visible UI, copy, accessibility, or interaction behavior is in scope.
   - path: .project-agent-workflow/docs/agent/SPEC_EXTERNAL_SERVICES.md
-    unless: MCP, Linear, graph memory, external issue sync, or external write behavior is in scope.
+    unless: MCP, Linear, graph memory, browser automation, external issue sync, or external write behavior is in scope.
   - path: .project-agent-workflow/docs/agent/SPEC_JAPANESE_TECH_WRITING.md
     unless: Japanese prose, UI copy, documentation, prompts, plans, issues, or review text is in scope.
   - path: .project-agent-workflow/docs/agent/CODEX_CI_AUTOFIX.md
@@ -224,7 +322,7 @@ rules:
   - Do not sweep all docs/agent files for normal startup.
   - Keep README files human-facing; agent-facing operational policy belongs in docs/agent.
   - Treat external-service modules as optional unless SPEC_EXTERNAL_SERVICES explicitly enables them.
-  - Apply SPEC_JAPANESE_TECH_WRITING to Japanese prose without requiring an installed external skill.
+  - Apply SPEC_JAPANESE_TECH_WRITING before the managed natural-japanese skill; naturalness advice and lint findings remain subordinate to project policy and protected content.
   - Apply SPEC_USER_COMMUNICATION before submitting a substantive user-facing message.
   - Apply SPEC_SKILL_AUTHORING when creating, updating, vendoring, or reviewing Codex skills.
   - Apply SPEC_REFERENT_FIRST before assigning new labels to unresolved or potentially overloaded referents.

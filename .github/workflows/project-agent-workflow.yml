@@ -6,6 +6,8 @@ on:
       - ".project-agent-workflow/**"
       - ".agents/skills/**"
       - ".codex/**"
+      - ".githooks/**"
+      - ".github/hooks/**"
       - "docs/agent/**"
       - "docs/plan/**"
       - "AGENTS.md"
@@ -17,6 +19,8 @@ on:
       - ".project-agent-workflow/**"
       - ".agents/skills/**"
       - ".codex/**"
+      - ".githooks/**"
+      - ".github/hooks/**"
       - "docs/agent/**"
       - "docs/plan/**"
       - "AGENTS.md"
@@ -40,14 +44,63 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install pinned managed Python lint
+        run: python3 -m pip install -r .project-agent-workflow/tools/python-quality/requirements.txt
+
       - name: Check whitespace
-        run: git diff --check
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -eu
+          if [ "$EVENT_NAME" = pull_request ]; then
+            git diff --check "$BASE_SHA...$PR_HEAD_SHA"
+          elif [ "$EVENT_NAME" = push ] &&
+            [ "$REF_TYPE" = tag ] &&
+            git cat-file -e "$HEAD_SHA^" 2>/dev/null; then
+            git diff --check "$HEAD_SHA^..$HEAD_SHA"
+          elif [ "$EVENT_NAME" = push ] &&
+            [ "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ] &&
+            git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            git diff --check "$BEFORE_SHA..$HEAD_SHA"
+          else
+            if git cat-file -e "$HEAD_SHA^" 2>/dev/null; then
+              git diff --check "$HEAD_SHA^..$HEAD_SHA"
+            else
+              EMPTY_TREE=$(git hash-object -t tree /dev/null)
+              git diff --check "$EMPTY_TREE" "$HEAD_SHA"
+            fi
+          fi
+
+      - name: Scan changed files for static security patterns
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -eu
+          CHECK=.project-agent-workflow/scripts/security-static-check.py
+          if [ "$EVENT_NAME" = pull_request ]; then
+            python3 "$CHECK" --base "$BASE_SHA"
+          elif [ "$EVENT_NAME" = push ] &&
+            [ "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ] &&
+            git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            python3 "$CHECK" --base "$BEFORE_SHA"
+          else
+            python3 "$CHECK" --managed
+          fi
 
       - name: Validate project agent workflow
         run: |
           set -eu
+          python3 -I .project-agent-workflow/scripts/lint-python.py
           python3 .project-agent-workflow/scripts/lint-plan-docs.py
           python3 .project-agent-workflow/scripts/format-plan-docs.py --check
           python3 .project-agent-workflow/scripts/check-codex-toml.py
           python3 .project-agent-workflow/scripts/structure-map.py --check
           python3 .project-agent-workflow/scripts/security-static-check.py --managed
+          sh .project-agent-workflow/scripts/check-agent-completion.sh --plans-only

@@ -8,7 +8,7 @@ This workflow is generated for `Curiretas Account`.
 2. Read `.project-agent-workflow/docs/agent/spec-index.yaml`.
 3. Select every route needed to cover the task without unrelated reads.
 4. Union their `required` docs, add matching `conditional` docs, and read that set with `default_reads` before editing.
-5. Check `docs/plan/plan.md`.
+5. Check the open Issues and `docs/work-log/index.md` for current work. Check `docs/plan/plan.md` only for pre-migration plan records that are still in progress.
 6. Treat checked archives as history; search an index before opening full archive files when possible.
 7. Do not load raw agent logs by default. Use run manifests, search, targeted excerpts, or context compression only when the route or task requires log evidence.
 
@@ -22,7 +22,7 @@ This workflow is generated for `Curiretas Account`.
 - Treat Copier-managed workflow files as shared template surface; avoid local-only edits unless the repository intentionally diverges.
 - Preserve explicit contracts for public APIs, generated artifacts, runtime data paths, and integration boundaries.
 - Keep README files human-facing; move reusable agent policy into `docs/agent/SPEC_*.md`.
-- Keep `.agent-logs/` and `.agent-artifacts/` local-only. Use `docs/plan` for durable summaries and links to relevant run ids, not for raw log bodies.
+- Keep `.agent-logs/` and `.agent-artifacts/` local-only. Use the completion record under `docs/work-log/` (or the plan record, for pre-migration plan work) for durable summaries and links to relevant run ids, not for raw log bodies.
 - Read normative instructions directly. Do not compress `AGENTS.md`, `docs/agent/`, validation policy, or security policy.
 
 ## Review Classes
@@ -33,7 +33,7 @@ This workflow is generated for `Curiretas Account`.
 
 ## Completion
 
-- Complete active work by archiving the active plan to `docs/plan/checked/` with the generated plan lifecycle scripts.
-- Record validation, unresolved risks, and deferred work in the checked record.
+- Complete active work by writing its completion record under `docs/work-log/` and adding its row to `docs/work-log/index.md`, following `.project-agent-workflow/docs/agent/SPEC_WORK_LOG.md`. Work that still runs under a pre-migration plan completes through the plan lifecycle scripts and archives to `docs/plan/checked/`.
+- Record validation, unresolved risks, and deferred work in the completion record (or in the checked record, for pre-migration plan work).
 - Do not use deferred-completion fields for finished work.
-- If raw logs support the completion record, reference the run id and manifest path instead of copying raw log content into `docs/plan`.
+- If raw logs support the completion record, reference the run id and manifest path instead of copying raw log content into the completion record.

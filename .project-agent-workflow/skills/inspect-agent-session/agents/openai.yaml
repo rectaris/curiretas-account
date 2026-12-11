@@ -1,0 +1,4 @@
+interface:
+  display_name: "Inspect Agent Session"
+  short_description: "Inspect local timing and incomplete session evidence"
+  default_prompt: "Use $inspect-agent-session for the explicitly selected local session logs."

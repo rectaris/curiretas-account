@@ -11,13 +11,24 @@ copier_managed:
   - .agents/skills/plan-archive/SKILL.md
   - .agents/skills/sequential-plan-orchestrator/SKILL.md
   - .agents/skills/write-for-reader/SKILL.md
+  - .agents/skills/browser-ops/SKILL.md
+  - .agents/skills/verify-copier-update/SKILL.md
+  - .agents/skills/natural-japanese/SKILL.md
+  - .agents/skills/capability-delegate/SKILL.md
+  - .agents/skills/inspect-agent-session/SKILL.md
   - .codex/hooks/agent_log_event.py
   - .codex/hooks/pre_tool_hardening_gate.py
   - .codex/hooks/semantic_guard_advisory.py
   - .codex/hooks/stop_review_gate.py
   - .github/codex/prompts/ci-autofix.md
+  - .github/hooks/plan-lifecycle.json
+  - .github/pull_request_template.md
+  - .github/ISSUE_TEMPLATE/work.md
+  - .github/ISSUE_TEMPLATE/theme.md
   - .github/workflows/project-agent-workflow.yml
   - .github/workflows/codex-ci-autofix.yml
+  - .github/workflows/pr-body-check.yml
+  - .githooks/pre-commit
 
 seeded_project_owned:
   - AGENTS.md
@@ -28,12 +39,17 @@ seeded_project_owned:
   - .codex/agents/*.toml
   - docs/agent/**
   - docs/plan/**
+  - docs/work-log/**
 
 field_overrides:
   - path: .codex/agents/*.toml
-    template_fixed:
+    template_default_when_absent:
       - model
       - model_reasoning_effort
+    retired_model_replacements:
+      - retired: gpt-5.3-codex-spark
+        replacement: gpt-5.6-terra
+        reasoning_default_when_absent: medium
     project_owned_remainder: true
 
 metadata:

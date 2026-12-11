@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -13,6 +14,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from types import ModuleType
 
 
 class ValidationCommandError(ValueError):
@@ -24,6 +26,7 @@ UNSUPPORTED_CHARS = frozenset("\"'~*?[]{}()")
 ENV_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 PYTHON_SCRIPT_ARGUMENTS = {
+    "scripts/check-root-agent-policy.py": {(), ("--include-holdout",)},
     ".project-agent-workflow/scripts/check-external-service-policy.py": {("check",)},
     ".project-agent-workflow/scripts/check-codex-toml.py": {()},
     ".project-agent-workflow/scripts/lint-plan-docs.py": {()},
@@ -31,6 +34,14 @@ PYTHON_SCRIPT_ARGUMENTS = {
     ".project-agent-workflow/scripts/security-static-check.py": {(), ("--changed",), ("--managed",)},
     ".project-agent-workflow/scripts/structure-map.py": {("--check",)},
     ".project-agent-workflow/scripts/plan_validation_commands.py": {("--self-test",)},
+    ".project-agent-workflow/skills/verify-copier-update/scripts/check-triage-coverage.py": {()},
+}
+# The lint wrapper decides which Ruff runs, so a declared lint check that an
+# inherited environment can redirect would report success without linting. Only
+# the isolated launch is declarable, and it stays a separate table so adding an
+# ordinary allowlist entry can never grant that weaker form.
+PYTHON_ISOLATED_SCRIPT_ARGUMENTS = {
+    ".project-agent-workflow/scripts/lint-python.py": {()},
 }
 VALIDATE_CHANGES_FLAGS = frozenset({"--all", "--staged", "--print-only", "--json"})
 SHELL_SCRIPT_ARGUMENTS = {
@@ -143,6 +154,7 @@ def validate_argv(
         for checker in (
             is_git_diff_check,
             is_python_script_check,
+            is_isolated_python_script_check,
             is_validate_changes,
             is_shell_script_check,
             is_direct_script_check,
@@ -178,6 +190,13 @@ def is_python_script_check(argv: tuple[str, ...]) -> bool:
     return suffixes is not None and tuple(argv[2:]) in suffixes
 
 
+def is_isolated_python_script_check(argv: tuple[str, ...]) -> bool:
+    if len(argv) < 3 or argv[:2] != ("python3", "-I"):
+        return False
+    suffixes = PYTHON_ISOLATED_SCRIPT_ARGUMENTS.get(argv[2])
+    return suffixes is not None and tuple(argv[3:]) in suffixes
+
+
 def is_validate_changes(argv: tuple[str, ...]) -> bool:
     if argv[:2] != ("python3", ".project-agent-workflow/scripts/validate-changes.py"):
         return False
@@ -207,13 +226,11 @@ def is_script_syntax_check(argv: tuple[str, ...]) -> bool:
     if len(argv) != 3 or argv[:2] not in {("sh", "-n"), ("bash", "-n")}:
         return False
     script = Path(argv[2])
-    if script.is_absolute() or ".." in script.parts or script.suffix != ".sh":
-        return False
-    return (
-        script.parts[0] in {"scripts", "tests"}
-        or script.parts[:2] == ("template", "scripts")
-        or script.parts[:2] == (".project-agent-workflow", "scripts")
-    )
+    # A syntax check parses the named file and never runs it, so containment is
+    # the whole boundary. Which repository root a contained path sits under
+    # would only encode one project's layout. The suffix restriction stays
+    # because the change-aware selector emits this check for a .sh path only.
+    return not (script.is_absolute() or ".." in script.parts or script.suffix != ".sh")
 
 
 def is_python_compile(argv: tuple[str, ...]) -> bool:
@@ -221,16 +238,10 @@ def is_python_compile(argv: tuple[str, ...]) -> bool:
         return False
     for raw_path in argv[3:]:
         path = Path(raw_path)
+        # py_compile does not import the named module, so containment is the
+        # whole boundary. Which repository root a contained path sits under
+        # would only encode one project's layout.
         if path.is_absolute() or ".." in path.parts or path.suffix != ".py":
-            return False
-        if (
-            path.parts[0] not in {"scripts", "tests", ".codex"}
-            and path.parts[:2] != ("template", "scripts")
-            and path.parts[:2] not in {
-                (".project-agent-workflow", "scripts"),
-                (".project-agent-workflow", "hooks"),
-            }
-        ):
             return False
     return True
 
@@ -356,8 +367,26 @@ def parse_validation_commands(
     ]
 
 
+def load_planlib() -> ModuleType:
+    candidate = Path(__file__).with_name("planlib.py")
+    if not candidate.is_file():
+        raise ValidationCommandError("could not locate managed planlib.py")
+    spec = importlib.util.spec_from_file_location("plan_validation_commands_planlib", candidate)
+    if spec is None or spec.loader is None:
+        raise ValidationCommandError("could not load managed planlib.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def check_plan(path: Path) -> list[ValidationCommand]:
-    return parse_validation_commands(extract_validation_commands(path))
+    commands = parse_validation_commands(extract_validation_commands(path))
+    planlib = load_planlib()
+    try:
+        planlib.validate_validation_witness_map(planlib.parse_manifest(path), plan_path=path)
+    except ValueError as exc:
+        raise ValidationCommandError(str(exc)) from exc
+    return commands
 
 
 def check_legacy_plan_for_lint(path: Path, repository_root: Path) -> list[ValidationCommand]:
@@ -383,6 +412,10 @@ def run_plan(path: Path) -> None:
 def self_test() -> None:
     parse_validation_command("git diff --check")
     parse_validation_command("python3 -m py_compile .project-agent-workflow/scripts/example.py tests/example.py")
+    parse_validation_command(
+        "python3 -m py_compile "
+        ".project-agent-workflow/skills/natural-japanese/scripts/check-japanese-prose.py"
+    )
     parse_validation_command("python3 -m pytest")
     parse_validation_command("npm run typecheck")
     parse_validation_command("python3 .project-agent-workflow/scripts/check-external-service-policy.py check")
@@ -394,6 +427,9 @@ def self_test() -> None:
         "python3 - <<EOF",
         "npm run prepublish",
         "python3 -m pytest -q",
+        "python3 -m py_compile /etc/passwd.py",
+        "python3 -m py_compile ../outside/check.py",
+        "python3 -m py_compile .project-agent-workflow/skills/unknown/scripts/check",
     ):
         try:
             parse_validation_command(bad)

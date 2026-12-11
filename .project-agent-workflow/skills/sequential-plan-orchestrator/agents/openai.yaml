@@ -1,4 +1,4 @@
 interface:
   display_name: "Sequential Plan Orchestrator"
-  short_description: "Run numbered active plans through one bounded worker at a time"
-  default_prompt: "Use $sequential-plan-orchestrator to execute numbered active plans sequentially with parent acceptance."
+  short_description: "Restore current work and orchestrate serial plans"
+  default_prompt: "Use $sequential-plan-orchestrator to restore maintained current work, select the effective policy and execute authorized plans sequentially with parent acceptance."

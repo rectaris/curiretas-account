@@ -5,7 +5,7 @@ description: Identify important unstated decisions before implementation or plan
 
 # Decision Audit
 
-1. Read the user request, the relevant active plan when one exists, `.project-agent-workflow/docs/agent/spec-index.yaml`, and its routed project specs.
+1. Read the user request, the relevant active plan when one exists, `.project-agent-workflow/docs/agent/spec-index.yaml`, and its routed project specs. At startup or resume, first read `references/implementation-preflight.md`, section Startup And Resume From Maintained State, and use the adopted current-work/advisory entry to recover accepted decisions and unresolved work without prior conversation.
 2. Read `.project-agent-workflow/docs/agent/SPEC_DECISION_AUDIT.md` directly.
 3. Read `.project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md` when plan lifecycle files are in scope.
 4. Separate explicit requirements from inferred gaps.
@@ -14,5 +14,7 @@ description: Identify important unstated decisions before implementation or plan
 7. Preserve unresolved decisions when user input or external facts are required.
 
 Follow `SPEC_DECISION_AUDIT.md` for output language and format, skip conditions, artifact boundaries, and active-plan conversion.
+
+Read `references/implementation-preflight.md` when the audit is about to become work: when a settled decision would be reopened, before writing long plan prose, or after a formal validation failure.
 
 Do not invent requirements or copy the full audit into `docs/plan/active`.
