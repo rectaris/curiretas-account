@@ -5,3 +5,4 @@
 
 | Issue | 記録 | プルリクエスト | 完了日 | 結果 |
 | --- | --- | --- | --- | --- |
+| [#4](https://github.com/rectaris/curiretas-account/issues/4) | [4-work-log-migration](2026-12/4-work-log-migration.md) | [#6](https://github.com/rectaris/curiretas-account/pull/6) | 2026-12-11 | 完了 |
