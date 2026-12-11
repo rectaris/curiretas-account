@@ -1,0 +1,4 @@
+interface:
+  display_name: "Capability Delegate"
+  short_description: "Request bounded read-only help by capability"
+  default_prompt: "Use $capability-delegate to resolve a bounded read-only capability, invoke its native profile or inspect process evidence, and retain all parent decisions."

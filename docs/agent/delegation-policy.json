@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "policy_version": "necessity-1",
+  "repeat_policy": "necessity",
+  "execution_mode": "parent_direct",
+  "owner_instruction": null,
+  "owner_source": null,
+  "controller_adoption_commit": null,
+  "safety": {
+    "independent_review": true,
+    "mandatory_validation": true,
+    "subscription_only": true,
+    "new_payment": false,
+    "scope_expansion": false,
+    "refusal_bypass": false
+  },
+  "historical_references": [],
+  "unknown_historical_consumption": true
+}

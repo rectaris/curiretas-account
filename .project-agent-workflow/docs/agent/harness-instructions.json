@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "governing_sources": [
+    {
+      "id": "harness-evaluation-policy",
+      "revision": "v2",
+      "path": ".project-agent-workflow/docs/agent/SPEC_HARNESS_EVALUATION.md",
+      "content_digest": "sha256:109e532bc7b38121242a35a7ef5535dbe57b911fecaf8dc6392cfb1907f12afb",
+      "rationale": "This policy governs evidence-bound harness comparison and remains outside optional supplemental selection."
+    },
+    {
+      "id": "security-policy",
+      "revision": "v1",
+      "path": ".project-agent-workflow/docs/agent/SPEC_SECURITY.md",
+      "content_digest": "sha256:f6c8aaf5801bf78b590c5288506bb253a2bda764c24cc8587d3691e6014ff18d",
+      "rationale": "This policy governs security boundaries and remains outside optional supplemental selection."
+    }
+  ],
+  "supplemental_revisions": []
+}

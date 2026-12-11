@@ -1,0 +1,89 @@
+# Work Log
+
+This specification governs how development work in this project is recorded: an Issue before the work, a pull request during and after the work, and a completion record inside the repository when the work ends.
+
+It is the standard recording workflow for new development work in this project.
+It replaces new numbered plans as the record of development work.
+Numbered plans are the pre-migration record: existing plan files keep their lifecycle under `.project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md`, and they stay readable as history.
+A project that still holds plan files adopts this workflow by freezing those plans and converting open work to Issues; the migration guide shipped with this template (`.project-agent-workflow/docs/agent/WORK_LOG_MIGRATION.md`) describes that procedure.
+
+## Purpose
+
+The numbered plans existed to keep the complete development process log inside the repository.
+This workflow keeps the same purpose with three carriers:
+
+- an Issue records why the work exists and what must hold when it is done;
+- a pull request records what was actually changed, how it was reviewed, and how it was validated;
+- a completion record under `docs/work-log/` is the part that stays inside the repository, because Issue and pull request text, review comments, and CI logs live on the hosting service and are not part of a clone.
+
+The completion record is canonical for a finished work item.
+When a pull request body and a completion record disagree, the completion record governs, because it is versioned with the repository.
+
+## The Issue Is The Entrance
+
+- Create one Issue per theme or work item before implementation starts, using `.github/ISSUE_TEMPLATE/theme.md` for a theme Issue or `.github/ISSUE_TEMPLATE/work.md` for a work-item Issue.
+- The Issue number is the theme's or work item's identifier.
+- The Issue declares: purpose and background, acceptance conditions written so that each one can be judged met or unmet, work that is in scope and work that is explicitly out of scope, affected areas and risks, and links to related Issues, pull requests, and decision records.
+- State lives in the Issue: open means in progress or waiting, closed means finished.
+- When a work item stops, record the reason and the condition for resuming it as an Issue comment before stopping.
+- When acceptance conditions or scope change, update the Issue first and record the change as a comment; only then change the implementation.
+
+### Issue Granularity
+
+Work is held at one of two granularities:
+
+- Theme Issue: one Issue for a theme that spans several pull requests (a feature, a problem area, or a staged repair). The Issue carries a checklist of stages, and each pull request for the theme links to it. Use the theme template (`.github/ISSUE_TEMPLATE/theme.md`).
+- Work-item Issue: one Issue for a work item that finishes in one pull request, but whose purpose and acceptance conditions are worth fixing before implementation starts. Use the work template (`.github/ISSUE_TEMPLATE/work.md`).
+
+Choose the theme granularity when the work is expected to take two or more pull requests.
+Choose the work-item granularity when the acceptance conditions need to be fixed before implementation starts.
+Anything smaller follows the small-work exception below.
+
+Checklist state lives only on the hosting service and is not part of a clone.
+The completion record is what preserves that state inside the repository, at the points defined under The Completion Record.
+
+### Small-Work Exception
+
+A change that satisfies every Tier 0 condition in `.project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md` (one file, reversible, already covered by an existing validation command, no new external effect, unchanged security boundary) may proceed with a pull request only and no Issue.
+In that case the pull request body states, in its task section, that no Issue was created and why the change qualifies for the exception.
+Counting one exact mirrored pair as one Tier 0 file follows the same rule as in `.project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md`.
+
+## The Pull Request Is The Implementation Record
+
+- Every pull request follows the seven-section pull request template (`.github/pull_request_template.md`) and links its Issue.
+- Write the closing reference (`Closes #<number>`) on its own line, without code formatting. A closing reference written inside prose or inside code formatting does not close the Issue.
+- A pull request that belongs to a theme Issue links the Issue but carries no closing reference, except the one pull request that satisfies the theme's completion conditions: that pull request carries the closing reference and closes the theme Issue.
+- No section stays empty; a section that does not apply states `none` with the reason.
+- One Issue may have several pull requests.
+  The Issue closes only with the pull request that satisfies every acceptance condition.
+- Review handling follows the project's existing rules: request review after creation and after each fix push, and ask for merge only after the review outcome those rules require.
+
+## The Completion Record
+
+- One completion record per work item, regardless of how many pull requests the work item had.
+- For a theme Issue, write one record per finished large stage and a final record when the Issue closes. A stage record names the stage in its slug, so the records of one theme stay distinguishable.
+- Path: `docs/work-log/YYYY-MM/<issue-number>-<slug>.md`, where `YYYY-MM` is the month the work item, or the stage of a theme, finished.
+- Start from `docs/work-log/TEMPLATE.md`.
+  The record names the Issue and every pull request with links, the completion date, the result (`completed` or `cancelled`), the record type (`normal` or `retrospective`), any decision made during the work with its reason, a one-to-five-line summary of the change, the validation that was run with its commands and results plus a link to CI, the affected areas and how to revert, and any remaining work as links to follow-up Issues.
+- The record is part of the work item's final pull request, so a merged pull request guarantees the record exists in the repository. A stage record of a theme is part of the pull request that finishes that stage, or of a small documentation pull request made for the record.
+- The record names its own pull request, whose number does not exist when the record is first written. After creating the pull request, add a second commit to the same pull request that fills in the pull request number in the record and in `docs/work-log/index.md`.
+- Add one row for the record to `docs/work-log/index.md` in the same change.
+- CI raw logs stay on the hosting service and are not preserved; the record therefore always carries the commands that were run and a summary of their results, not only a link.
+
+### Cancelled Work
+
+Work that ends without a merge (cancelled or withdrawn) still gets a completion record.
+Submit the record alone in a small documentation pull request, state `cancelled` as the result, and record the reason.
+No work item ends without a record.
+
+## Division With CHANGELOG
+
+- `CHANGELOG.md` is the user-facing history of product changes.
+- `docs/work-log/` is the development process log.
+- Do not write the same full text in both places; keep each entry short in its own carrier and link between them when both exist.
+
+## What This Workflow Does Not Do
+
+- It grants no implementation authority by itself; the owner's instruction for the work remains the authority, as before.
+- It does not retire, rewrite, or renumber existing plan files, and it does not change the admission contract for plans already in progress.
+- Repository settings on the hosting service, such as creating labels, are outside this specification and outside a repository change.

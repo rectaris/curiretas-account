@@ -1,0 +1,33 @@
+name: pr-body-check
+
+# Advisory check for the pull request body format.
+#
+# This workflow is intentionally not a required check: a failure never
+# blocks a merge. It only makes format problems visible, as defined by
+# .project-agent-workflow/scripts/check-pr-body.py:
+#   (a) the task section has no link to the theme or work-item Issue and
+#       the body does not state the small-work exception
+#       (see .project-agent-workflow/docs/agent/SPEC_WORK_LOG.md);
+#   (b) one of the required section headings of the pull request template
+#       is missing. The notes section is optional in the template, so its
+#       absence is reported as a note, never a failure.
+# Whether it becomes a required check is the project's own decision,
+# made from the false-positive record after a period of advisory use.
+# It is independent of the project's other CI workflows on purpose.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-body-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check pull request body
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 .project-agent-workflow/scripts/check-pr-body.py

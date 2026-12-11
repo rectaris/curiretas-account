@@ -1,4 +1,5 @@
 {
   "version": 1,
-  "mode": "agent_select_local"
+  "mode": "agent_select_local",
+  "shared_mode": "disabled"
 }
