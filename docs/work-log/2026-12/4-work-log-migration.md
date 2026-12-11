@@ -1,7 +1,7 @@
 # 番号付き plan から Issue + PR + 完了記録への移行
 
 - Issue: [#4](https://github.com/rectaris/curiretas-account/issues/4)
-- プルリクエスト: [#6](https://github.com/rectaris/curiretas-account/pull/6)
+- プルリクエスト: [#6](https://github.com/rectaris/curiretas-account/pull/6), [#7](https://github.com/rectaris/curiretas-account/pull/7)
 - 完了日: 2026-12-11
 - 結果: 完了
 - 記録の種別: 通常
