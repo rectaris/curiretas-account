@@ -4,7 +4,7 @@ project:
   name: "Curiretas Account"
   slug: "curiretas-account"
   primary_language: "typescript"
-  planning_style: "active_backlog_checked"
+  planning_style: "issue_pr_work_log"
 
 default_reads:
   - docs/agent/PROJECT_POLICY.md
@@ -18,7 +18,6 @@ task_types:
   current_work:
     summary: Conversation-free startup, resume, pending work, current continuation policy and retained execution findings.
     required:
-      - .project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md
       - .project-agent-workflow/docs/agent/SPEC_SECURITY.md
       - .project-agent-workflow/docs/agent/SPEC_AGENT_LOGGING.md
     conditional:
@@ -36,10 +35,9 @@ task_types:
         when: an explicitly enabled process implementation requires an external inference call.
 
   planning_docs:
-    summary: Plan indexes, active tasks, backlog, checked archives, handoff docs, plan README files, or repo instructions.
+    summary: Existing plan files kept as pre-migration history (indexes, active tasks, backlog, checked archives, handoff docs, plan README files), or repo instructions. New development work is recorded under the work_log task type, not as a new plan.
     required:
       - .project-agent-workflow/docs/agent/SPEC_DEVELOPMENT_FLOW.md
-      - .project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md
     conditional:
       - path: .project-agent-workflow/docs/agent/SPEC_AGENT_LOGGING.md
         when: raw agent logs, run manifests, .agent-logs, .agent-artifacts, or plan-linked run evidence are in scope.
@@ -57,8 +55,6 @@ task_types:
     required:
       - .project-agent-workflow/docs/agent/SPEC_WORK_LOG.md
     conditional:
-      - path: .project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md
-        when: the Tier 0 small-work exception or an existing plan lifecycle is in scope.
       - path: .project-agent-workflow/docs/agent/WORK_LOG_MIGRATION.md
         when: the project still holds pre-migration plan files and has not adopted the work-log workflow yet.
 
@@ -113,8 +109,6 @@ task_types:
     conditional:
       - path: .project-agent-workflow/docs/agent/SPEC_TEMPLATE_REQUIREMENTS.md
         when: the requirement candidate a decision binds to is in scope.
-      - path: .project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md
-        when: an adopted requirement is being carried toward numbered plan admission.
 
   japanese_prose:
     summary: Japanese README text, documentation, plans, specs, prompts, review comments, issue text, or other prose.
@@ -174,7 +168,6 @@ task_types:
     summary: Agent workflow, helper roles, helper prompt templates, handoff policy, hooks, or process documentation.
     required:
       - .project-agent-workflow/docs/agent/SPEC_DEVELOPMENT_FLOW.md
-      - .project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md
       - .project-agent-workflow/docs/agent/SPEC_ORCHESTRATION.md
     conditional:
       - path: .project-agent-workflow/docs/agent/SPEC_DECISION_AUDIT.md
@@ -240,8 +233,6 @@ task_types:
       - .project-agent-workflow/docs/agent/SPEC_DEVELOPMENT_FLOW.md
       - .project-agent-workflow/docs/agent/SPEC_DECISION_AUDIT.md
     conditional:
-      - path: .project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md
-        when: the audit affects active plans, backlog plans, checked records, handoffs, or plan lifecycle files.
       - path: .project-agent-workflow/docs/agent/SPEC_AGENT_LOGGING.md
         when: the full audit is stored or linked through raw logs, run manifests, or .agent-logs.
       - path: .project-agent-workflow/docs/agent/SPEC_CONTEXT_COMPRESSION.md
@@ -253,8 +244,6 @@ task_types:
       - .project-agent-workflow/docs/agent/SPEC_DEVELOPMENT_FLOW.md
       - .project-agent-workflow/docs/agent/SPEC_EXTERNAL_SERVICES.md
     conditional:
-      - path: .project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md
-        when: external service state is linked to plan lifecycle files.
 
   copier_adoption:
     summary: Copier copy/update adoption, template-managed files, project-specific override policy, or mature-repository migration.
@@ -264,8 +253,6 @@ task_types:
     conditional:
       - path: .project-agent-workflow/docs/agent/SPEC_EXTERNAL_SERVICES.md
         when: external service options, Linear, MCP, or graph memory policy are part of the adoption.
-      - path: .project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md
-        when: plan lifecycle files, checked archives, or active plans are copied or merged.
       - path: .project-agent-workflow/docs/agent/SPEC_ORCHESTRATION.md
         when: a Copier v1.4.5 before-update or after-update validation-witness migration step is in scope.
 
@@ -277,8 +264,6 @@ task_types:
     conditional:
       - path: .project-agent-workflow/docs/agent/SPEC_CONTEXT_COMPRESSION.md
         when: large logs, Headroom, compressed views, or context-size reduction are in scope.
-      - path: .project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md
-        when: logs are linked from active or checked plans.
 
   context_compression:
     summary: Optional compression of large logs or artifacts, including Headroom-backed derived views.

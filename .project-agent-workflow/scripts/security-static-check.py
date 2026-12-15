@@ -40,7 +40,6 @@ MANAGED_FILES = {
     Path(".agents/skills/linear-ops/SKILL.md"),
     Path(".agents/skills/mcp-ops/SKILL.md"),
     Path(".agents/skills/plan-archive/SKILL.md"),
-    Path(".agents/skills/sequential-plan-orchestrator/SKILL.md"),
     Path(".agents/skills/write-for-reader/SKILL.md"),
     Path(".codex/hooks/agent_log_event.py"),
     Path(".codex/hooks/pre_tool_hardening_gate.py"),

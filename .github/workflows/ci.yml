@@ -179,8 +179,6 @@ jobs:
       - name: Validate agent workflow integrity
         run: |
           set -eu
-          python3 scripts/lint-plan-docs.py
-          python3 scripts/format-plan-docs.py --check
           python3 scripts/check-codex-toml.py
           python3 scripts/structure-map.py --check
           python3 scripts/security-static-check.py

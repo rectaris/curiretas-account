@@ -269,7 +269,7 @@ def current_inputs(*, state_path: str, run_id: str, lifecycle_state: str | None,
     sys.dont_write_bytecode = True
     sys.pycache_prefix = os.devnull
     scripts = scripts_directory()
-    controller = source_module(scripts / "plan-execution-state.py", "native_review_controller")
+    controller = source_module(scripts / "execution-state-core.py", "native_review_controller")
     original_environment = controller.sanitized_git_environment
 
     def read_only_environment() -> dict[str, str]:

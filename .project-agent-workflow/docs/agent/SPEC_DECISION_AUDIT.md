@@ -81,9 +81,9 @@ Do not read it for an ordinary audit that changes nothing.
 
 This document and the routed specifications stay normative. The reference
 records how to apply them; it grants no new authority and never replaces
-`.project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md` or `.project-agent-workflow/docs/agent/SPEC_SECURITY.md`.
+`.project-agent-workflow/docs/agent/SPEC_ORCHESTRATION.md` or `.project-agent-workflow/docs/agent/SPEC_SECURITY.md`.
 
-Use `.project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md` section `Owner-approved development boundaries`.
+Use `.project-agent-workflow/docs/agent/SPEC_ORCHESTRATION.md` section `Owner-approved development boundaries`.
 
 Resolve the
 actual owner instruction and current task baseline before reusing a decision;
@@ -105,8 +105,8 @@ and a hold or formal failure still follows its existing diagnosis gates.
 Keep actual detection stage, late formal outcomes and added diagnostic burden
 in ordinary results; selection completion alone establishes no efficiency gain.
 
-Before admitting a plan, run the existing root `create-root-plan.py check` or
-generated `create-plan.sh --check`, as applicable, with
+Before admitting a plan, run the retained authoring check
+(`plan_authoring.py check`), as applicable, with
 `--input <authoring-input.json> --scope-candidates` after the same maintained-state
 and operation checks permit diagnostic work.
 Compare its candidate paths, registered source locations and covered or unknown
@@ -348,7 +348,7 @@ When the installed command supports `--scope-candidates`, explicitly request it
 with the existing check command, not the write command:
 
 ```sh
-.project-agent-workflow/scripts/create-plan.sh --check --input authoring-input.json --scope-candidates
+.project-agent-workflow/scripts/plan_authoring.py check --input authoring-input.json --scope-candidates
 ```
 
 The option adds advisory `scope-candidate` rows from fixed registration sources.

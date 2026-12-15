@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Remove ownership records that no repository can ever reach again.
 
-`manage-plan-worktrees.py publish` and `retire` both unlink the record they
+`manage-task-worktrees.py publish` and `retire` both unlink the record they
 own, and both need the repository the record names. When that repository is
 gone the record outlives every command that could reach it. Enough of them
 push the shared directory past the count at which the guard refuses to read

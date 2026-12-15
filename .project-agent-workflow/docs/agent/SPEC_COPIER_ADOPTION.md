@@ -24,14 +24,6 @@ The template supplies those two fields as defaults only when they are absent. A 
 
 The retired model `gpt-5.3-codex-spark` is the one declared value the template replaces. Codex no longer serves it, so it is not a project choice. An update replaces a declared `gpt-5.3-codex-spark` model with `gpt-5.6-terra` in place, keeps a declared `model_reasoning_effort`, and supplies `medium` only when that field is absent. Every other declared model value stays unchanged.
 
-The v1.4.2 migration is one additional bounded exception for `sequential_plan_worker.toml`.
-
-It replaces only the byte-identical v1.2.1 generated workspace-write profile with the current read-only profile, which uses `gpt-5.6-terra`. The retired-model replacement leaves those exact bytes for this migration.
-
-The migration leaves a customized workspace-write profile unchanged, apart from any retired-model replacement, and stops the update for manual review.
-
-Adopting a pre-namespace project uses `copier recopy`, which runs no migration. An adopted project that still holds that exact v1.2.1 profile keeps it, including its retired model, until `python3 .project-agent-workflow/scripts/migrate-sequential-plan-worker.py --destination .` replaces it.
-
 `.project-agent-workflow/ownership.yaml` is the machine-readable ownership inventory generated into every project.
 
 Its `field_overrides` section records this partial ownership rule.

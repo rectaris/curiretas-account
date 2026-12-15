@@ -8,8 +8,6 @@ copier_managed:
   - .agents/skills/implementation-guidelines/SKILL.md
   - .agents/skills/linear-ops/SKILL.md
   - .agents/skills/mcp-ops/SKILL.md
-  - .agents/skills/plan-archive/SKILL.md
-  - .agents/skills/sequential-plan-orchestrator/SKILL.md
   - .agents/skills/write-for-reader/SKILL.md
   - .agents/skills/browser-ops/SKILL.md
   - .agents/skills/verify-copier-update/SKILL.md
@@ -21,7 +19,7 @@ copier_managed:
   - .codex/hooks/semantic_guard_advisory.py
   - .codex/hooks/stop_review_gate.py
   - .github/codex/prompts/ci-autofix.md
-  - .github/hooks/plan-lifecycle.json
+  - .github/hooks/stop-review-gate.json
   - .github/pull_request_template.md
   - .github/ISSUE_TEMPLATE/work.md
   - .github/ISSUE_TEMPLATE/theme.md

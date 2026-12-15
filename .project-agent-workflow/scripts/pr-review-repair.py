@@ -27,6 +27,12 @@ def digest(raw: bytes) -> str:
     return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
+# The pre-retirement ("era") execution-state core, from commit
+# dc2c19e1 (Stage D-5R, #136). Its digest is recorded with the era
+# pins' provenance in tests/fixtures/execution-state-era/README.md.
+ERA_CORE_DIGEST = "sha256:dbe5d5681e29cb44263b636d2ff4fb7f5585c8a851ec2c49d4952d738002b973"
+
+
 def plain(path: Path) -> Path:
     path = path.absolute()
     if ".." in path.parts or any(part.is_symlink() for part in (path, *path.parents)):
@@ -75,13 +81,13 @@ def inventory(scripts: Path) -> tuple:
     root = scripts.parent.parent if installed else scripts.parent
     prefix = ".project-agent-workflow/scripts/" if installed else "scripts/"
     common = prefix if installed else prefix + "project_workflow/"
-    paths = [prefix + "pr-review-repair.py", prefix + "run-sandboxed-plan-worker.py",
+    paths = [prefix + "pr-review-repair.py",
              prefix + "check-external-service-policy.py", "docs/agent/external-services.yaml"]
     paths += [common + name for name in ("pr_review_repair.py", "pr_review_intake.py",
-              "parent_authority.py", "process_runtime.py", "native_review_execution.py", "worker_backends.py",
+              "parent_authority.py", "process_runtime.py", "native_review_execution.py", "worker_backends.py", "sandbox_runtime.py",
               "worktree_guard.py", "repair_validation.py")]
-    paths += [prefix + name for name in ("plan-execution-state.py", "check-agent-log-manifest.py",
-              "plan_validation_commands.py", "restructure-plan.py", "parallel-plan-state.py")]
+    paths += [prefix + name for name in ("execution-state-core.py", "check-agent-log-manifest.py",
+              "plan_validation_commands.py")]
     paths += ([prefix + "agent_log_manifest.py", ".project-agent-workflow/docs/agent/spec-index.yaml"]
               if installed else ["template/.project-agent-workflow/scripts/agent_log_manifest.py",
                                  "template/.project-agent-workflow/scripts/check-agent-log-manifest.py",
@@ -90,6 +96,19 @@ def inventory(scripts: Path) -> tuple:
         "template/.project-agent-workflow/scripts/template-feedback.py",
         "template/.project-agent-workflow/scripts/check-external-service-policy.py"])
     content = {path: read_regular(root / path, 2 * 1024 * 1024) for path in sorted(paths)}
+    # Stage D-5R round 13 (#136, Amendment 24): the era core identified
+    # by ERA_CORE_DIGEST verifies three control files the narrowed
+    # live core no longer carries (its necessity_verify_control opens
+    # every control file beside the running core). When the
+    # inventoried core is that era core, require its full control set
+    # into the closure — a missing file fails inventory construction
+    # here instead of the frozen child. Selection reads the same core
+    # bytes the manifest binds, so the profile cannot diverge from
+    # the hashed core; the live core's closure is unchanged.
+    if digest(content[prefix + "execution-state-core.py"]) == ERA_CORE_DIGEST:
+        for name in ("plan-execution-state.py", "restructure-plan.py",
+                     "parallel-plan-state.py"):
+            content[prefix + name] = read_regular(root / (prefix + name), 2 * 1024 * 1024)
     if sum(map(len, content.values())) > 8 * 1024 * 1024:
         raise ValueError("tool closure exceeds its bound")
     manifest = {"schema_version": 1, "layout": "installed" if installed else "root",

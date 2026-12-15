@@ -328,7 +328,13 @@ def maintenance_managed_operation(api: ModuleType, reference: Any) -> tuple[dict
     row = capture["commands"][number - 1]
     argv = row["argv"]
     root = Path(reference["cwd"])
-    scripts = {str(root / "scripts/manage-plan-worktrees.py"): "scripts/manage-plan-worktrees.py",
+    scripts = {str(root / "scripts/manage-task-worktrees.py"): "scripts/manage-task-worktrees.py",
+               str(root / ".project-agent-workflow/scripts/manage-task-worktrees.py"):
+                   ".project-agent-workflow/scripts/manage-task-worktrees.py",
+               # Invocations recorded before the stage D-4 rename name the
+               # manager by its former path; both spellings resolve to the
+               # path the actor commit itself published.
+               str(root / "scripts/manage-plan-worktrees.py"): "scripts/manage-plan-worktrees.py",
                str(root / ".project-agent-workflow/scripts/manage-plan-worktrees.py"):
                    ".project-agent-workflow/scripts/manage-plan-worktrees.py"}
     if (row["exit_status"] != 0 or len(argv) < 6 or argv[1] != "-B"
@@ -577,28 +583,6 @@ def maintenance_originals(api: ModuleType, reference: Any, source: dict[str, Any
             "prior_assessment": prior, "plan": plan}
 
 
-def maintenance_context(api: ModuleType, reference: Any) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
-    original = api.cloud_json(maintenance_original(api, reference, "maintenance original input"))
-    if not isinstance(original, dict) or "source_state" not in original:
-        raise api.StateError("maintenance has no original retained source")
-    source_ref = original["source_state"]
-    maintenance_original(api, source_ref, "maintenance original source")
-    source_path = api.necessity_private_destination(source_ref["path"], "maintenance original source")
-    source = api.read_state(source_path)
-    pointer = api.necessity_pointer(api.repository_root())
-    if pointer["state_path"] != str(source_path) or pointer["genesis_digest"] != source["genesis_digest"]:
-        raise api.StateError("maintenance requires its exact still-current classified stopped source")
-    policy = api.necessity_policy("docs/agent/delegation-policy.json", api.current_head(api.repository_root()), adopted=True)
-    api.necessity_verify_control(policy)
-    historical_policy(api, source, policy)
-    stopped_context(api, source, target=False)
-    checked = maintenance_originals(api, reference, source)
-    registry = api.snapshot_reviewer_registry(Path(source["reviewer_registry_path"]), existing_private=True)
-    api.validate_reviewer_registry_reference(source["reviewer_registry"], registry, exact=False)
-    review = source["current_work"]["review"]
-    if review:
-        api.validate_reviewer_registry_reference(review["evidence"]["registry_reference"], registry, exact=False)
-    return source, checked, policy, registry
 
 
 def maintenance_packet(api: ModuleType, source: dict[str, Any], checked: dict[str, Any],
@@ -878,132 +862,8 @@ def maintenance_claim_generation(api: ModuleType, source: dict[str, Any],
     return 2
 
 
-def maintenance_dispatch_claim(api: ModuleType, source: dict[str, Any]) -> tuple[Path, int, dict[str, str] | None]:
-    """Select the one claim path a fresh dispatch may occupy for this stopped failure."""
-    first = maintenance_claim_path(api, source)
-    if not first.exists() and not first.is_symlink():
-        return first, 1, None
-    record_path = maintenance_supersession_path(api, source)
-    if not record_path.exists() and not record_path.is_symlink():
-        raise api.StateError("maintenance native effect is already claimed; no retry, new directory or resend is authorized")
-    predecessor_raw = api.necessity_private_read(first, api.NECESSITY_EVENT_MAX_BYTES)
-    _path, record_raw, record = maintenance_supersession_record(api, source)
-    if record["superseded_claim"]["digest"] != api.digest(predecessor_raw):
-        raise api.StateError("maintenance supersession does not bind the occupied first-generation claim")
-    # Recheck the superseded run's retained classification evidence before
-    # authorizing the successor: if that evidence was deleted or changed
-    # after supersession, the ground is already gone, and dispatching would
-    # consume the one superseding request only for acceptance to refuse it.
-    maintenance_predecessor_evidence_recheck(
-        api, maintenance_predecessor_claim(api, predecessor_raw), record)
-    successor = maintenance_generation_claim_path(
-        api, source, api.digest(predecessor_raw), api.digest(record_raw))
-    if successor.exists() or successor.is_symlink():
-        raise api.StateError("maintenance native effect is already claimed; no retry, new directory or resend is authorized")
-    return successor, 2, {"predecessor_claim_digest": api.digest(predecessor_raw),
-                          "supersession_record_digest": api.digest(record_raw)}
 
 
-def maintenance_dispatch(api: ModuleType, args: Any) -> None:
-    if not args.provider_configured or not args.task_authorized:
-        raise api.StateError("maintenance native effect requires actual existing provider and task authorization")
-    reference = {"path": args.maintenance_originals, "digest": args.maintenance_originals_digest}
-    source, checked, policy, registry = maintenance_context(api, reference)
-    reader, native, processes = maintenance_native_modules(api)
-    if not native.NATIVE_RUN.fullmatch(args.native_run_id):
-        raise api.StateError("maintenance native run id is not an exact existing hook identifier")
-    claim_path, generation, supersession = maintenance_dispatch_claim(api, source)
-    root = api.repository_root()
-    destination = Path(args.evidence_directory)
-    reader.external_destination(root, destination)
-    if destination.exists() or destination.is_symlink():
-        raise api.StateError("maintenance native evidence destination is already occupied")
-    packet = maintenance_packet(api, source, checked, policy, registry)
-    if generation == 2:
-        predecessor = maintenance_predecessor_claim(api, api.necessity_private_read(
-            maintenance_claim_path(api, source), api.NECESSITY_EVENT_MAX_BYTES))
-        if predecessor.get("originals") != reference:
-            raise api.StateError("maintenance superseding dispatch changed its original maintenance originals")
-        _record_path, _record_raw, record = maintenance_supersession_record(api, source)
-        maintenance_packet_matches_predecessor(api, predecessor, packet, registry, record)
-    packet_digest = api.canonical_digest(packet)
-    request = maintenance_request(api, reference, source, checked, packet)
-    if native.packet_from_request(api, request.decode()) != packet:
-        raise api.StateError("maintenance native request lacks its exact initial packet")
-    environment = native.process_environment(args.native_run_id, args.native_account_home)
-    prior = checked["prior_assessment"]["process"]
-    profile, profile_digest = prior["profile"], prior["profile_digest"]
-    scripts = Path(api.__file__).resolve().parent
-    with native._authorized_runtime(reader, args.native_executable, args.native_executable_digest) as (runtime_fd, runtime):
-        runtime["account_home"] = native._account_identity(reader, environment["CODEX_HOME"])
-        runtime["provider_route"] = native._configured_route(reader, runtime_fd, runtime, environment, root, profile["model"])
-        if runtime != prior["runtime"]:
-            raise api.StateError("maintenance fresh review changed its original authorized ELF/account/provider identity")
-        selection = native._local_python(processes, [str(scripts / "run-read-only-worker.py"), "deep_review",
-            "--task", "Read-only exact accepted-maintenance correspondence review; no execution or writes.",
-            "--model", profile["model"], "--task-authorized", "--input", source["plan_path"]], root)
-        selected = api.cloud_json(selection.stdout) if selection.returncode == 0 else None
-        if (not isinstance(selected, dict) or selected.get("record_type") != "read_only_resolution"
-                or selected.get("backend") != "codex" or selected.get("process_started") is not False
-                or selected.get("profiles") != ["change_reviewer"]):
-            raise api.StateError("existing maintenance native capability selection refused")
-        target = (f"codex-native:{profile['model']}:{profile['model_reasoning_effort']}:{args.native_run_id}:packet:"
-                  f"{packet_digest}:payload:{api.digest(request)}:runtime:{api.canonical_digest(runtime)}")
-        authorization = native._local_python(processes, [str(scripts / "check-external-service-policy.py"), "authorize",
-            "openai", "read", "inference.native_review", "--provider-configured", "--task-authorized",
-            "--target", target, "--effect", "ordinary"], root)
-        if authorization.returncode:
-            raise api.StateError("existing ordinary external-effect policy refused maintenance native review")
-        claim = {"schema_version": 1, "record_type": "accepted_maintenance_native_claim",
-                 "originals": reference, "packet": packet, "packet_digest": packet_digest,
-                 "native_run_id": args.native_run_id, "evidence_directory": str(destination),
-                 "request_digest": api.digest(request), "runtime": runtime,
-                 "profile": profile, "profile_digest": profile_digest,
-                 "authorization_target": target, "authorization_digest": api.digest(authorization.stdout),
-                 "selection_digest": api.digest(selection.stdout)}
-        if generation == 2 and supersession is not None:
-            claim.update({"generation": 2,
-                          "predecessor_claim_digest": supersession["predecessor_claim_digest"],
-                          "supersession_record_digest": supersession["supersession_record_digest"]})
-        with api.with_lock(api.necessity_index(root)) as pointer_lock:
-            api.fcntl.flock(pointer_lock.fileno(), api.fcntl.LOCK_EX)
-            fresh_source, fresh_checked, fresh_policy, fresh_registry = maintenance_context(api, reference)
-            if maintenance_packet(api, fresh_source, fresh_checked, fresh_policy, fresh_registry) != packet:
-                raise api.StateError("maintenance source, product, policy or reviewer prefix changed before dispatch")
-            reader.owned_directory(claim_path.parent)
-            reader.write_new(claim_path, reader.canonical(claim))
-            reader.sync_directory(claim_path.parent)
-        destination.mkdir(mode=0o700)
-        reader.write_new(destination / "request.txt", request)
-        reader.write_new(destination / "selection.json", selection.stdout)
-        reader.write_new(destination / "authorization.json", authorization.stdout)
-        log_root = root / ".agent-logs"
-        reader.plain_path(log_root, exists=False)
-        log_root.mkdir(mode=0o700, exist_ok=True)
-        run_directory = log_root / args.native_run_id
-        run_directory.mkdir(mode=0o700)
-        reader.sync_directory(log_root)
-        claim_digest = api.canonical_digest(claim)
-        process = {"schema_version": 1, "record_type": "accepted_maintenance_native_process",
-                   "claim_path": str(claim_path), "claim_digest": claim_digest,
-                   "started_unix_ns": api.time.time_ns(), "finished_unix_ns": None,
-                   "manifest_path": None, "named_profile_execution": "not_observed", "provider_resolved_model": "not_observed"}
-        process.update(native._run_native(reader, [runtime["path"], "exec", "--sandbox", profile["sandbox_mode"],
-            "--model", profile["model"], "-c", "model_reasoning_effort=" + json.dumps(profile["model_reasoning_effort"]),
-            "--json", "--cd", str(root), "-"], runtime_fd=runtime_fd, runtime=runtime, directory=destination,
-            claim_digest=claim_digest, env=environment, payload=request, cwd=root,
-            stdout_limit=api.NATIVE_STDOUT_MAX_BYTES, stderr_limit=api.NATIVE_STDERR_MAX_BYTES))
-        process["finished_unix_ns"] = api.time.time_ns()
-        manifest = run_directory / "manifest.json"
-        if manifest.is_file() and not manifest.is_symlink():
-            process["manifest_path"] = str(manifest)
-        reader.write_new(destination / "process.json", reader.canonical(process))
-        reader.sync_directory(destination)
-    print(json.dumps({"purpose": "accepted_maintenance_correspondence", "outcome": process["outcome"],
-        "native_exit_status": process["exit_status"], "evidence_directory": str(destination),
-        "correspondence_accepted": False, "source_resumed": False}, sort_keys=True))
-    if process["outcome"] != "completed" or process["exit_status"] != 0:
-        raise api.StateError("maintenance native review failed; retain its occupied claim and actual process outcome")
 
 
 def maintenance_request(api: ModuleType, reference: dict[str, Any], source: dict[str, Any],
@@ -1027,363 +887,22 @@ def maintenance_request(api: ModuleType, reference: dict[str, Any], source: dict
     return request
 
 
-def maintenance_stream_event(api: ModuleType, line: bytes) -> Any:
-    """Parse one captured native event line without the small-record size cap.
-
-    The captured stream is digest-bound by the process record, and one event
-    line may legitimately carry a large tool output, so the bounded reader
-    for small records cannot be applied to it. Duplicate keys still refuse.
-    """
-    def pairs(entries: list[tuple[str, Any]]) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for key, item in entries:
-            if key in result:
-                raise api.StateError("maintenance native event repeats a decoded key")
-            result[key] = item
-        return result
-
-    try:
-        return json.loads(line.decode("utf-8", "strict"), object_pairs_hook=pairs)
-    except (UnicodeError, ValueError) as error:
-        raise api.StateError("maintenance native event is invalid JSON") from error
 
 
-def maintenance_reviewer_messages(api: ModuleType, stdout_raw: bytes) -> list[str]:
-    """Reviewer-authored messages in the parent-captured native event stream, in order."""
-    messages = []
-    for line in stdout_raw.splitlines():
-        if not line.strip():
-            continue
-        event = maintenance_stream_event(api, line)
-        if not isinstance(event, dict):
-            continue
-        item = event.get("item")
-        if (event.get("type") == "item.completed" and isinstance(item, dict)
-                and item.get("type") == "agent_message" and isinstance(item.get("text"), str)):
-            messages.append(item["text"])
-    return messages
 
 
-def maintenance_message_states_verdict(api: ModuleType, text: str) -> bool:
-    # A verdict stated anywhere in the message bars supersession, even after
-    # introductory text: acceptance keeps its own first-line grammar, but this
-    # check answers only whether a verdict was stated at all, so scanning just
-    # the first nonempty line would let an explicit later verdict line pass
-    # as unstated and authorize another native request.
-    return any(line.lstrip().startswith(api.REVIEW_VERDICT_PREFIX)
-               for line in text.splitlines())
 
 
-def maintenance_review_verdict(api: ModuleType, stdout_raw: bytes) -> tuple[str, ...]:
-    """The verdict the reviewer's final captured message states; absence refuses.
-
-    The verdict source for this correspondence acceptance is the reviewer's own
-    final message in the parent-captured standard-output event stream, whose
-    digest the process record binds. The grammar is the ordinary one: the
-    first non-empty line must be the verdict line, and a second verdict line
-    in the same message refuses.
-    """
-    messages = maintenance_reviewer_messages(api, stdout_raw)
-    if not messages:
-        raise api.StateError("maintenance reviewer stated no verdict")
-    lines = [line for line in messages[-1].splitlines() if line.strip()]
-    if not lines or not lines[0].startswith(api.REVIEW_VERDICT_PREFIX):
-        raise api.StateError("maintenance reviewer stated no verdict")
-    verdict = api.parse_review_verdict_line(lines[0])
-    if any(line.lstrip().startswith(api.REVIEW_VERDICT_PREFIX) for line in lines[1:]):
-        raise api.StateError("maintenance reviewer final message contains more than one verdict line")
-    return verdict
 
 
-def maintenance_predecessor_session(api: ModuleType, source: dict[str, Any]) -> str:
-    """The reviewer session the failed first generation actually reported.
-
-    A superseding dispatch must be a fresh native run with a new unique
-    reviewer session; the failed generation's session was never admitted to
-    the reviewer registry, so registry uniqueness cannot detect its reuse.
-    The predecessor's session is therefore derived from its own preserved
-    evidence, through the same manifest observation as the successor's.
-    """
-    predecessor_raw = api.necessity_private_read(
-        maintenance_claim_path(api, source), api.NECESSITY_EVENT_MAX_BYTES)
-    predecessor = maintenance_predecessor_claim(api, predecessor_raw)
-    directory = predecessor.get("evidence_directory")
-    run_id = predecessor.get("native_run_id")
-    if not isinstance(directory, str) or not isinstance(run_id, str):
-        raise api.StateError("maintenance predecessor claim lacks its evidence directory or native run identity")
-    process = api.cloud_json(api.necessity_private_read(Path(directory) / "process.json", 64 * 1024))
-    manifest = api.repository_root() / ".agent-logs" / run_id / "manifest.json"
-    if not isinstance(process, dict) or process.get("manifest_path") != str(manifest):
-        raise api.StateError("maintenance predecessor runtime manifest is missing or belongs to another run")
-    try:
-        identity = api.resource_observations_from_manifest(manifest)["root_session_identity"]
-    except api.StateError as error:
-        if not maintenance_resource_size_exceeded(error):
-            raise
-        # The predecessor's manifest-bound evidence may itself exceed its size
-        # bound: that excess is one of the two mechanical supersession grounds,
-        # so it must not refuse the successor's acceptance as well. Fall back
-        # to the session identity the manifest itself records, as claim
-        # supersession already does; the status and digest checks below still
-        # verify it, and the successor's own thread binding still proves the
-        # successor did not reuse it.
-        manifest_record = api.read_bounded_json(manifest, "resource manifest", outside_repository=False)
-        observations = manifest_record.get("resource_observations") if isinstance(manifest_record, dict) else None
-        identity = observations.get("root_session_identity") if isinstance(observations, dict) else None
-        if not isinstance(identity, dict):
-            raise api.StateError(
-                "maintenance predecessor native session evidence is unavailable") from error
-    if identity.get("status") != "observed" or not isinstance(identity.get("digest"), str):
-        raise api.StateError("maintenance predecessor native session evidence is unavailable")
-    return identity["digest"]
 
 
-def maintenance_native_evidence(api: ModuleType, directory: Path) -> dict[str, Any]:
-    process_path = api.necessity_private_destination(str(directory / "process.json"), "maintenance native process")
-    process_raw = api.necessity_private_read(process_path, 64 * 1024)
-    process = api.cloud_exact(api.cloud_json(process_raw), {
-        "schema_version", "record_type", "claim_path", "claim_digest", "started_unix_ns", "finished_unix_ns",
-        "manifest_path", "named_profile_execution", "provider_resolved_model", "exit_status", "outcome",
-        "process_started", "error_type", "stdout_digest", "stderr_digest", "stdout_bytes", "stderr_bytes", "elapsed_seconds",
-    }, "maintenance native process")
-    if (type(process["schema_version"]) is not int or process["schema_version"] != 1
-            or process["record_type"] != "accepted_maintenance_native_process"
-            or process["outcome"] != "completed" or process["process_started"] is not True
-            or type(process["exit_status"]) is not int or process["exit_status"] != 0
-            or process["error_type"] is not None
-            or process["named_profile_execution"] != "not_observed" or process["provider_resolved_model"] != "not_observed"):
-        raise api.StateError("maintenance native process was not actually observed successfully completed")
-    claim_path = api.necessity_private_destination(process["claim_path"], "maintenance native claim")
-    claim_raw = api.necessity_private_read(claim_path, api.NECESSITY_EVENT_MAX_BYTES)
-    claim_fields = {
-        "schema_version", "record_type", "originals", "packet", "packet_digest", "native_run_id",
-        "evidence_directory", "request_digest", "runtime", "profile", "profile_digest",
-        "authorization_target", "authorization_digest", "selection_digest",
-    }
-    claim_object = api.cloud_json(claim_raw)
-    if isinstance(claim_object, dict) and "generation" in claim_object:
-        claim_fields |= {"generation", "predecessor_claim_digest", "supersession_record_digest"}
-    claim = api.cloud_exact(claim_object, claim_fields, "maintenance native claim")
-    source, checked, policy, registry = maintenance_context(api, claim["originals"])
-    expected_packet = maintenance_packet(api, source, checked, policy, registry)
-    packet = claim["packet"]
-    if not isinstance(packet, dict) or "reviewer_registry" not in packet:
-        raise api.StateError("maintenance native claim has no original reviewer prefix")
-    api.validate_reviewer_registry_reference(packet["reviewer_registry"], registry, exact=False)
-    expected_packet["reviewer_registry"] = packet["reviewer_registry"]
-    # The retained packet is verified under its own generation's recorded
-    # adoption pin: prove that pin first, then substitute it for the current
-    # pin in the recomputation. The current pin never rewrites the retained
-    # packet, and no other recomputed input leaves the current context.
-    maintenance_prove_recorded_pin(api, packet.get("adopted_control_commit"),
-                                   expected_packet["adopted_control_commit"])
-    expected_packet["adopted_control_commit"] = packet["adopted_control_commit"]
-    prior = checked["prior_assessment"]["process"]
-    generation = maintenance_claim_generation(api, source, claim, claim_path, registry)
-    if (type(claim["schema_version"]) is not int or claim["schema_version"] != 1
-            or claim["record_type"] != "accepted_maintenance_native_claim"
-            or api.canonical_digest(claim) != process["claim_digest"]
-            or packet != expected_packet or claim["packet_digest"] != api.canonical_digest(packet)
-            or claim["evidence_directory"] != str(directory)
-            or claim["runtime"] != prior["runtime"] or claim["profile"] != prior["profile"]
-            or claim["profile_digest"] != prior["profile_digest"]):
-        raise api.StateError("maintenance native process changed its immutable source, request, runtime or dispatch claim")
-    reader, native, _processes = maintenance_native_modules(api)
-    reader.owned_directory(directory)
-    if not native.NATIVE_RUN.fullmatch(claim["native_run_id"]):
-        raise api.StateError("maintenance native run identity changed")
-    original_files = {}
-    for name, bound in (("request.txt", MAINTENANCE_SMALL_RECORD_MAX_BYTES),
-                        ("selection.json", MAINTENANCE_SMALL_RECORD_MAX_BYTES),
-                        ("authorization.json", MAINTENANCE_SMALL_RECORD_MAX_BYTES),
-                        ("started.json", MAINTENANCE_SMALL_RECORD_MAX_BYTES),
-                        ("stdout.jsonl", api.NATIVE_STDOUT_MAX_BYTES),
-                        ("stderr.txt", api.NATIVE_STDERR_MAX_BYTES)):
-        original_files[name] = reader.read_owned(directory / name, limit=bound)
-    expected_request = maintenance_request(api, claim["originals"], source, checked, packet)
-    profile, runtime = claim["profile"], claim["runtime"]
-    target = (f"codex-native:{profile['model']}:{profile['model_reasoning_effort']}:{claim['native_run_id']}:packet:"
-              f"{claim['packet_digest']}:payload:{claim['request_digest']}:runtime:{api.canonical_digest(runtime)}")
-    selection = api.cloud_json(original_files["selection.json"])
-    if (original_files["request.txt"] != expected_request or claim["request_digest"] != api.digest(expected_request)
-            or native.packet_from_request(api, expected_request.decode()) != packet
-            or claim["authorization_target"] != target
-            or claim["authorization_digest"] != api.digest(original_files["authorization.json"])
-            or claim["selection_digest"] != api.digest(original_files["selection.json"])
-            or not isinstance(selection, dict) or selection.get("record_type") != "read_only_resolution"
-            or selection.get("backend") != "codex" or selection.get("process_started") is not False
-            or selection.get("profiles") != ["change_reviewer"]):
-        raise api.StateError("maintenance actual native request, ordinary authorization or capability selection changed")
-    for key in ("stdout", "stderr"):
-        raw = original_files["stdout.jsonl" if key == "stdout" else "stderr.txt"]
-        if (type(process[key + "_bytes"]) is not int or process[key + "_bytes"] != len(raw)
-                or process[key + "_digest"] != api.digest(raw)):
-            raise api.StateError("maintenance actual native output changed")
-    started = api.cloud_exact(api.cloud_json(original_files["started.json"]), {
-        "schema_version", "claim_digest", "runtime_digest", "pid", "pgid", "started_unix_ns",
-    }, "maintenance actual native start")
-    if (type(started["schema_version"]) is not int or started["schema_version"] != 1
-            or started["claim_digest"] != process["claim_digest"]
-            or started["runtime_digest"] != api.canonical_digest(runtime)
-            or type(started["pid"]) is not int or started["pid"] <= 0
-            or type(started["pgid"]) is not int or started["pgid"] != started["pid"]
-            or any(type(value) is not int for value in (process["started_unix_ns"], started["started_unix_ns"], process["finished_unix_ns"]))
-            or not 0 < process["started_unix_ns"] <= started["started_unix_ns"] <= process["finished_unix_ns"]):
-        raise api.StateError("maintenance actual process start differs from its exact dispatch claim")
-    manifest = api.repository_root() / ".agent-logs" / claim["native_run_id"] / "manifest.json"
-    if process["manifest_path"] != str(manifest):
-        raise api.StateError("maintenance actual runtime manifest is missing or belongs to another run")
-    manifest_digest = api.review_route_manifest_digest(manifest)
-    observations = api.resource_observations_from_manifest(manifest)
-    identity = observations["root_session_identity"]
-    inheritance = observations["evidence_digests"]["codex_hooks"]
-    if identity.get("status") != "observed" or inheritance is None:
-        raise api.StateError("maintenance actual native session or first-packet runtime evidence is unavailable")
-    session = identity["digest"]
-    threads = [event.get("thread_id") for line in original_files["stdout.jsonl"].splitlines() if line.strip()
-               for event in [maintenance_stream_event(api, line)] if isinstance(event, dict) and event.get("type") == "thread.started"]
-    if (len(threads) != 1 or not isinstance(threads[0], str) or not threads[0]
-            or api.digest(threads[0]) != session or session == checked["prior_assessment"]["session_digest"]):
-        raise api.StateError("maintenance actual new session differs from its process or reused the old noncanonical review")
-    if generation == 2 and session == maintenance_predecessor_session(api, source):
-        raise api.StateError("maintenance superseding review reused the failed generation's reviewer session")
-    api.review_turn_zero_from_manifest(manifest, session, claim["packet_digest"], inheritance)
-    if maintenance_review_verdict(api, original_files["stdout.jsonl"]):
-        raise api.StateError("maintenance independent correspondence findings remain unresolved")
-    if (api.review_route_manifest_digest(manifest) != manifest_digest
-            or reader.read_owned(process_path, limit=64 * 1024) != process_raw
-            or reader.read_owned(claim_path, limit=api.NECESSITY_EVENT_MAX_BYTES) != claim_raw):
-        raise api.StateError("maintenance actual runtime sources changed during acceptance preflight")
-    return {"source": source, "checked": checked, "policy": policy, "registry": registry,
-            "claim": claim, "claim_path": claim_path, "claim_raw": claim_raw,
-            "process_path": process_path, "process_raw": process_raw, "manifest": manifest,
-            "manifest_digest": manifest_digest, "observations": observations,
-            "session": session, "inheritance": inheritance, "generation": generation}
 
 
-def maintenance_runtime_snapshot(
-    api: ModuleType, evidence: dict[str, Any], directory: Path,
-) -> tuple[dict[str, Any], dict[str, bytes]]:
-    """Prepare exact runtime references and bytes without creating retained artifacts."""
-    reader, _native, _processes = maintenance_native_modules(api)
-    destination = directory / "retained-runtime"
-    reader.plain_path(destination, exists=False)
-    if destination.exists():
-        reader.owned_directory(destination)
-    files: dict[str, bytes] = {}
-    def prepare(name: str, raw: bytes) -> dict[str, str]:
-        path = destination / name
-        if path.exists() or path.is_symlink():
-            if reader.read_owned(path, limit=api.RESOURCE_EVIDENCE_MAX_BYTES) != raw:
-                raise api.StateError("retained maintenance runtime already belongs to another exact observation")
-        files[name] = raw
-        return {"path": str(path), "digest": api.digest(raw)}
-    manifest_path = evidence["manifest"]
-    manifest_raw = reader.read_owned(manifest_path, limit=api.RESOURCE_EVIDENCE_MAX_BYTES)
-    manifest = api.cloud_json(manifest_raw)
-    if not isinstance(manifest, dict) or manifest.get("resource_observations") != evidence["observations"]:
-        raise api.StateError("maintenance runtime manifest changed its validated observations")
-    sources = {}
-    for source, manifest_field in api.RESOURCE_EVIDENCE_SOURCES.items():
-        expected = evidence["observations"]["evidence_digests"][source]
-        if expected is None:
-            continue
-        declared = manifest.get(manifest_field)
-        if not isinstance(declared, str):
-            raise api.StateError("maintenance runtime omitted its bound original evidence source")
-        raw = api.read_bound_resource_evidence(manifest_path.parent, declared, source, expected)
-        if reader.read_owned(manifest_path.parent / declared, limit=api.RESOURCE_EVIDENCE_MAX_BYTES) != raw:
-            raise api.StateError("maintenance original runtime source changed during retention")
-        sources[source] = {"original_path": str(manifest_path.parent / declared),
-                           "retained": prepare("source-" + source + ".jsonl", raw)}
-    result = {"original_manifest_path": str(manifest_path),
-              "manifest": prepare("manifest.json", manifest_raw), "sources": sources}
-    return result, files
 
 
-def maintenance_retain_runtime(api: ModuleType, directory: Path, files: dict[str, bytes]) -> None:
-    """Persist prepared bytes only after locked source and session refusal checks."""
-    reader, _native, _processes = maintenance_native_modules(api)
-    destination = directory / "retained-runtime"
-    reader.plain_path(destination, exists=False)
-    if destination.exists():
-        reader.owned_directory(destination)
-    else:
-        destination.mkdir(mode=0o700)
-    for name, raw in files.items():
-        path = destination / name
-        if path.exists() or path.is_symlink():
-            if reader.read_owned(path, limit=api.RESOURCE_EVIDENCE_MAX_BYTES) != raw:
-                raise api.StateError("retained maintenance runtime already belongs to another exact observation")
-        else:
-            reader.write_new(path, raw)
-    reader.sync_directory(destination)
 
 
-def maintenance_accept(api: ModuleType, args: Any) -> None:
-    directory = api.necessity_private_destination(args.evidence_directory, "maintenance native evidence")
-    evidence = maintenance_native_evidence(api, directory)
-    source, claim = evidence["source"], evidence["claim"]
-    reader, _native, _processes = maintenance_native_modules(api)
-    output = directory / "correspondence.json"
-    snapshot, runtime_files = maintenance_runtime_snapshot(api, evidence, directory)
-    core = {
-        "source_genesis_digest": source["genesis_digest"],
-        "original_failure_digest": source["current_work"]["failure"]["event_digest"],
-        "originals": claim["originals"],
-        "claim": {"path": str(evidence["claim_path"]), "digest": api.digest(evidence["claim_raw"])},
-        "process": {"path": str(evidence["process_path"]), "digest": api.digest(evidence["process_raw"])},
-        "manifest_digest": evidence["manifest_digest"], "runtime_snapshot": snapshot,
-        "reviewer_session_digest": evidence["session"], "packet_digest": claim["packet_digest"],
-        "inheritance_evidence_digest": evidence["inheritance"], "resource_observations": evidence["observations"],
-        "observed_counts": {"review_requests": evidence["generation"], "formal_reviews": 1},
-        "named_profile_execution": "not_observed", "provider_resolved_model": "not_observed",
-    }
-    with api.with_lock(api.necessity_index(api.repository_root())) as pointer_lock:
-        api.fcntl.flock(pointer_lock.fileno(), api.fcntl.LOCK_EX)
-        fresh_source, fresh_checked, fresh_policy, fresh_registry = maintenance_context(api, claim["originals"])
-        expected_packet = maintenance_packet(api, fresh_source, fresh_checked, fresh_policy, fresh_registry)
-        api.validate_reviewer_registry_reference(claim["packet"]["reviewer_registry"], fresh_registry, exact=False)
-        expected_packet["reviewer_registry"] = claim["packet"]["reviewer_registry"]
-        # Same substitution as the evidence verification above, whose proof
-        # covered this exact claim: the retained packet is compared under its
-        # own recorded adoption pin, never restated under a later one.
-        expected_packet["adopted_control_commit"] = claim["packet"]["adopted_control_commit"]
-        if (expected_packet != claim["packet"]
-                or api.review_route_manifest_digest(evidence["manifest"]) != evidence["manifest_digest"]
-                or reader.read_owned(evidence["process_path"], limit=64 * 1024) != evidence["process_raw"]
-                or reader.read_owned(evidence["claim_path"], limit=api.NECESSITY_EVENT_MAX_BYTES) != evidence["claim_raw"]):
-            raise api.StateError("maintenance actual inputs changed before its one registry admission")
-        receipt_digest = api.canonical_digest(core)
-        identity = {"reviewer_session_digest": evidence["session"], "source_genesis_digest": source["genesis_digest"],
-                    "maintenance_request_digest": claim["request_digest"], "maintenance_receipt_digest": receipt_digest}
-        registry_path = Path(source["reviewer_registry_path"])
-        with api.necessity_read_lock(registry_path) as registry_lock:
-            api.fcntl.flock(registry_lock.fileno(), api.fcntl.LOCK_EX)
-            registry = api.read_reviewer_registry(registry_path, require_private=True)
-            api.validate_reviewer_registry_reference(claim["packet"]["reviewer_registry"], registry, exact=False)
-            prior = registry["reviewers"].get(evidence["session"])
-            if prior is not None and (prior["record_type"] != "accepted_maintenance_review_admission"
-                    or any(prior[key] != value for key, value in identity.items())):
-                raise api.StateError("maintenance reviewer session was already used by another actual purpose")
-            if output.exists() or output.is_symlink():
-                previous_raw = reader.read_owned(output, limit=api.CANDIDATE_MANIFEST_MAX_BYTES)
-                previous = api.cloud_json(previous_raw)
-                if (prior is None or previous != {"schema_version": 1, "record_type": "accepted_maintenance_correspondence",
-                                                 "core": core, "registry_admission": prior}):
-                    raise api.StateError("maintenance correspondence destination already belongs to another result")
-            maintenance_retain_runtime(api, directory, runtime_files)
-            if not output.exists():
-                admission = api._admit_maintenance_reviewer_session_locked(registry_path,
-                    identity=identity, predecessor_reference=claim["packet"]["reviewer_registry"])
-                result = {"schema_version": 1, "record_type": "accepted_maintenance_correspondence",
-                          "core": core, "registry_admission": admission}
-                reader.write_new(output, reader.canonical(result))
-                reader.sync_directory(directory)
-    raw = reader.read_owned(output, limit=api.CANDIDATE_MANIFEST_MAX_BYTES)
-    print(json.dumps({"correspondence": {"path": str(output), "digest": api.digest(raw)},
-        "source_genesis_digest": source["genesis_digest"], "source_resumed": False,
-        "maintenance_execution_genesis_created": False}, sort_keys=True))
 
 
 def maintenance_evidence_digest(path: Path) -> str:
@@ -1424,8 +943,6 @@ def maintenance_evidence_sizes(api: ModuleType, directory: Path) -> dict[str, An
     return {"evidence_files": sizes}
 
 
-def maintenance_resource_size_exceeded(error: BaseException) -> bool:
-    return re.fullmatch(r"resource .+ evidence exceeds size limit", str(error)) is not None
 
 
 def maintenance_manifest_evidence_sizes(api: ModuleType, directory: Path) -> dict[str, Any]:
@@ -1439,7 +956,7 @@ def maintenance_manifest_evidence_sizes(api: ModuleType, directory: Path) -> dic
     if not isinstance(manifest, dict):
         return {}
     # The manifest itself is evidence: its recorded root session identity is
-    # the fallback maintenance_predecessor_session reads when the bound
+    # the fallback the predecessor-session resolution reads when the bound
     # transcript is oversized, so the manifest's own bytes must be bound by
     # digest here, not only the resource files it declares. Otherwise changing
     # only the manifest's session identity after supersession would pass the
@@ -1462,521 +979,20 @@ def maintenance_manifest_evidence_sizes(api: ModuleType, directory: Path) -> dic
     return sizes
 
 
-def maintenance_stdout_bars_size_supersession(api: ModuleType, stdout_raw: bytes) -> bool:
-    """Whether the captured stream states a verdict barring size supersession.
-
-    A stated verdict is never a supersession ground, so the size classification
-    first inspects the digest-bound captured reviewer messages: any message
-    stating a verdict bars the size ground, including a no-findings verdict
-    (``REVIEW-VERDICT: none`` parses to an empty findings tuple, but the
-    verdict was still stated) and a verdict line outside the fixed grammar.
-    Only a run that stated no verdict at all leaves the size ground available.
-    """
-    messages = maintenance_reviewer_messages(api, stdout_raw)
-    return any(maintenance_message_states_verdict(api, message) for message in messages)
 
 
-def maintenance_first_packet_observation(api: ModuleType, manifest: Path, record: Any,
-                                         session: str, packet_digest: str,
-                                         inheritance: Any) -> None:
-    """Verify the first-packet (turn-zero) observation without the resource read.
-
-    The controller's turn-zero verification first replays the whole
-    manifest-bound resource evidence, which is exactly the read a size refusal
-    preempts, so it cannot run on the size path. The same facts are checkable
-    from the manifest record itself plus the one bound evidence file that
-    carries the observation: the recorded tool-call metric, and the hook event
-    log streamed line by line under its manifest digest, because the hook log
-    itself may be the oversized evidence the size refusal rests on. Exactly
-    one packet-start observation must bind this session, this packet and
-    inherited turn zero.
-    """
-    observations = record.get("resource_observations") if isinstance(record, dict) else None
-    metrics = observations.get("metrics") if isinstance(observations, dict) else None
-    tool_calls = metrics.get("tool_call_count") if isinstance(metrics, dict) else None
-    if (not isinstance(tool_calls, dict) or tool_calls.get("status") != "observed"
-            or type(tool_calls.get("value")) is not int or tool_calls["value"] < 1):
-        raise api.StateError(
-            "maintenance failed run's first-packet evidence is unavailable; "
-            "supersession is unavailable")
-    declared = record.get(api.RESOURCE_EVIDENCE_SOURCES["codex_hooks"]) if isinstance(record, dict) else None
-    if not isinstance(declared, str) or not isinstance(inheritance, str):
-        raise api.StateError(
-            "maintenance failed run's first-packet evidence is unavailable; "
-            "supersession is unavailable")
-    run_dir = manifest.resolve().parent
-    path = run_dir / declared
-    try:
-        path.resolve().relative_to(run_dir)
-    except ValueError as error:
-        raise api.StateError(
-            "maintenance failed run's first-packet evidence is unavailable; "
-            "supersession is unavailable") from error
-    api.reject_symlink_ancestors(path, include_target=True)
-    hasher = hashlib.sha256()
-    observed = 0
-    matched = False
-    hook_session_digests: set[str] = set()
-    try:
-        stream = path.open("rb")
-    except OSError as error:
-        raise api.StateError(
-            "maintenance failed run's first-packet evidence is unavailable; "
-            "supersession is unavailable") from error
-    with stream:
-        for raw_line in stream:
-            hasher.update(raw_line)
-            line = raw_line.strip()
-            if not line:
-                continue
-            try:
-                event = json.loads(line)
-            except ValueError as error:
-                raise api.StateError(
-                    "maintenance failed run's first-packet evidence is invalid; "
-                    "supersession is unavailable") from error
-            if not isinstance(event, dict):
-                continue
-            payload = event.get("payload")
-            if isinstance(payload, dict):
-                candidate = payload.get("session_id")
-                if isinstance(candidate, str) and candidate:
-                    hook_session_digests.add(api.digest(candidate))
-            if event.get("event") != "ReviewPacketStart":
-                continue
-            observed += 1
-            if not isinstance(payload, dict):
-                continue
-            session_id = payload.get("session_id")
-            inherited_turns = payload.get("inherited_turns")
-            if (isinstance(session_id, str) and api.digest(session_id) == session
-                    and payload.get("review_packet_digest") == packet_digest
-                    and inherited_turns == 0 and not isinstance(inherited_turns, bool)):
-                matched = True
-    if "sha256:" + hasher.hexdigest() != inheritance:
-        raise api.StateError(
-            "maintenance failed run's first-packet evidence does not match its "
-            "manifest digest; supersession is unavailable")
-    if len(hook_session_digests) > 1:
-        raise api.StateError(
-            "maintenance failed run's bound hook evidence contains conflicting "
-            "session identities; supersession is unavailable")
-    if observed != 1 or not matched:
-        raise api.StateError(
-            "maintenance failed run's first-packet evidence does not observe this "
-            "review packet at inherited turn zero; supersession is unavailable")
 
 
-def maintenance_streamed_session_digests(api: ModuleType, path: Path, source: str) -> tuple[set[str], str]:
-    """Session identities and content digest of one bound resource source, streamed.
-
-    Acceptance derives session identities from every record of a bound
-    source, but reads the source through the bounded resource reader, which
-    is the read a size refusal preempts. Derive the same identities here
-    while hashing the exact bytes, imposing no acceptance read bound: every
-    record's session fields contribute, as in the controller's derivation.
-    """
-    hasher = hashlib.sha256()
-    derived: set[str] = set()
-    try:
-        stream = path.open("rb")
-    except OSError as error:
-        raise api.StateError(
-            "maintenance failed run's bound resource evidence is unavailable; "
-            "supersession is unavailable") from error
-    with stream:
-        for raw_line in stream:
-            hasher.update(raw_line)
-            line = raw_line.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-            except ValueError as error:
-                raise api.StateError(
-                    "maintenance failed run's bound resource evidence is invalid; "
-                    "supersession is unavailable") from error
-            if not isinstance(record, dict):
-                raise api.StateError(
-                    "maintenance failed run's bound resource evidence is invalid; "
-                    "supersession is unavailable")
-            if source == "codex_hooks":
-                payload = record.get("payload")
-                candidates = [payload.get("session_id")] if isinstance(payload, dict) else []
-            else:
-                metadata = record.get("metadata")
-                candidates = ([metadata.get("session_id"), metadata.get("root_session_id")]
-                              if isinstance(metadata, dict) else [])
-            for candidate in candidates:
-                if isinstance(candidate, str) and candidate:
-                    derived.add(api.digest(candidate))
-    return derived, "sha256:" + hasher.hexdigest()
 
 
-def maintenance_bound_session_identities(api: ModuleType, manifest: Path, record: Any,
-                                         session: str) -> None:
-    """Verify every bound resource source derives the run's one session identity.
-
-    Acceptance derives the root-session identity from all bound resource
-    sources and refuses conflicting identities, but that derivation reads
-    each source through the bounded resource reader. The first-packet check
-    re-derives only the hook log, so a transcript carrying another session's
-    identity is never re-derived on the size path. Stream each declared
-    source instead: a source whose bytes its manifest digest does not bind,
-    or that derives any identity besides the run's own, is a non-mechanical
-    failure and bars the size ground.
-    """
-    observations = record.get("resource_observations") if isinstance(record, dict) else None
-    digests = observations.get("evidence_digests") if isinstance(observations, dict) else None
-    if not isinstance(digests, dict):
-        raise api.StateError(
-            "maintenance failed run's bound resource evidence is unavailable; "
-            "supersession is unavailable")
-    run_dir = manifest.resolve().parent
-    derived_all: set[str] = set()
-    for source, field in api.RESOURCE_EVIDENCE_SOURCES.items():
-        expected = digests.get(source)
-        if expected is None:
-            continue
-        declared = record.get(field) if isinstance(record, dict) else None
-        if not isinstance(declared, str) or not isinstance(expected, str):
-            raise api.StateError(
-                "maintenance failed run's bound resource evidence is unavailable; "
-                "supersession is unavailable")
-        path = run_dir / declared
-        try:
-            path.resolve().relative_to(run_dir)
-        except ValueError as error:
-            raise api.StateError(
-                "maintenance failed run's bound resource evidence is unavailable; "
-                "supersession is unavailable") from error
-        api.reject_symlink_ancestors(path, include_target=True)
-        derived, actual = maintenance_streamed_session_digests(api, path, source)
-        if actual != expected:
-            raise api.StateError(
-                "maintenance failed run's bound resource evidence changed after its dispatch; "
-                "supersession is unavailable")
-        derived_all.update(derived)
-    if derived_all != {session}:
-        raise api.StateError(
-            "maintenance failed run's bound resource evidence contains conflicting "
-            "session identities; supersession is unavailable")
 
 
-def maintenance_size_supersession_eligibility(api: ModuleType, directory: Path,
-                                              stdout_raw: bytes) -> None:
-    """Verify the session and first-packet checks a size refusal preempts.
-
-    Acceptance reads the manifest-bound resource evidence before it compares
-    the run's session against the prior noncanonical assessment and verifies
-    the turn-zero evidence, so a size refusal there does not by itself
-    establish that the failure was only mechanical. The session identity the
-    manifest itself records, the thread binding in the captured output, the
-    prior-session comparison and the turn-zero verification are all checkable
-    without that resource read, and each must hold before the size ground may
-    be granted: a run that reused the prior session, or whose first-packet
-    evidence cannot be verified, failed acceptance on a non-mechanical ground
-    as well. The identity derivation from every bound resource source is
-    likewise rechecked here, streamed, because the bounded read behind it is
-    the very read the size refusal preempts.
-    """
-    try:
-        process = api.cloud_json(api.necessity_private_read(
-            api.necessity_private_destination(str(directory / "process.json"),
-                                              "maintenance native process"), 64 * 1024))
-        claim = api.cloud_json(api.necessity_private_read(
-            api.necessity_private_destination(process["claim_path"],
-                                              "maintenance native claim"),
-            api.NECESSITY_EVENT_MAX_BYTES))
-        _source, checked, _policy, _registry = maintenance_context(api, claim["originals"])
-        manifest = Path(process["manifest_path"])
-        record = api.read_bounded_json(manifest, "resource manifest", outside_repository=False)
-        observations = record.get("resource_observations") if isinstance(record, dict) else None
-        identity = observations.get("root_session_identity") if isinstance(observations, dict) else None
-        digests = observations.get("evidence_digests") if isinstance(observations, dict) else None
-        inheritance = digests.get("codex_hooks") if isinstance(digests, dict) else None
-        if (not isinstance(identity, dict) or identity.get("status") != "observed"
-                or not isinstance(identity.get("digest"), str) or inheritance is None):
-            raise api.StateError(
-                "maintenance failed run's session or first-packet evidence is unavailable; "
-                "supersession is unavailable")
-        session = identity["digest"]
-        threads = [event.get("thread_id") for line in stdout_raw.splitlines() if line.strip()
-                   for event in [maintenance_stream_event(api, line)]
-                   if isinstance(event, dict) and event.get("type") == "thread.started"]
-        if (len(threads) != 1 or not isinstance(threads[0], str) or not threads[0]
-                or api.digest(threads[0]) != session):
-            raise api.StateError(
-                "maintenance failed run's session differs from its captured thread; "
-                "supersession is unavailable")
-        if session == checked["prior_assessment"]["session_digest"]:
-            raise api.StateError(
-                "maintenance failed review reused the prior noncanonical session; "
-                "supersession is unavailable")
-        maintenance_first_packet_observation(
-            api, manifest, record, session, claim["packet_digest"], inheritance)
-        maintenance_bound_session_identities(api, manifest, record, session)
-    except api.StateError:
-        raise
-    except (KeyError, TypeError, ValueError) as error:
-        raise api.StateError(
-            "maintenance failed run's session eligibility cannot be verified; "
-            "supersession is unavailable") from error
 
 
-def maintenance_captured_output(api: ModuleType, directory: Path) -> bytes:
-    """The failed run's captured stdout, verified against its dispatch records.
-
-    Both size branches of the classification inspect the captured output's
-    verdict situation after the evidence replay has already stopped on a size
-    refusal, and that refusal can preempt the replay's own authentication of
-    the retained evidence: the owned reader reads the retained files in
-    order, so the first oversized file raises before any recorded digest is
-    compared. Reading a verdict from evidence the dispatch records do not
-    vouch for would let altered evidence ground a supersession (output whose
-    stated verdict was removed, or a fixed record enlarged past its bound,
-    which no dispatch could have produced), so verify every dispatch-bound
-    retained file before any verdict inspection: the captured streams
-    against the process record, the fixed records against the claim the
-    process record binds, and the start record's fields against both.
-    Streamed digests are used wherever the file being verified may itself be
-    the oversized one that triggered the size refusal.
-    """
-    reader, _native, _processes = maintenance_native_modules(api)
-    try:
-        process = api.cloud_json(api.necessity_private_read(
-            api.necessity_private_destination(str(directory / "process.json"),
-                                              "maintenance native process"), 64 * 1024))
-        recorded = {key: process[key + "_digest"] for key in ("stdout", "stderr")}
-        counts = {key: process[key + "_bytes"] for key in ("stdout", "stderr")}
-        claim_path = api.necessity_private_destination(process["claim_path"], "maintenance native claim")
-        claim = api.cloud_json(api.necessity_private_read(claim_path, api.NECESSITY_EVENT_MAX_BYTES))
-    except (api.StateError, KeyError, TypeError, ValueError) as error:
-        raise api.StateError(
-            "maintenance failed run's dispatch records cannot verify its retained evidence; "
-            "supersession is unavailable") from error
-    if (any(type(count) is not int or count < 0 for count in counts.values())
-            or any(not isinstance(value, str) for value in recorded.values())
-            or not isinstance(claim, dict)
-            or not isinstance(process["claim_digest"], str)
-            or api.canonical_digest(claim) != process["claim_digest"]
-            or claim.get("evidence_directory") != str(directory)):
-        raise api.StateError(
-            "maintenance failed run's dispatch records cannot verify its retained evidence; "
-            "supersession is unavailable")
-    try:
-        stdout_raw = reader.read_owned(directory / "stdout.jsonl", limit=api.NATIVE_STDOUT_MAX_BYTES)
-    except ValueError as error:
-        if str(error) != "authority input exceeds its byte bound":
-            raise
-        raise api.StateError(
-            "maintenance captured output exceeds its acceptance bound; "
-            "supersession is unavailable") from error
-    if len(stdout_raw) != counts["stdout"] or api.digest(stdout_raw) != recorded["stdout"]:
-        raise api.StateError(
-            "maintenance captured output changed after its dispatch; supersession is unavailable")
-    stderr_path = directory / "stderr.txt"
-    api.reject_symlink_ancestors(stderr_path, include_target=True)
-    if (stderr_path.stat(follow_symlinks=False).st_size != counts["stderr"]
-            or maintenance_evidence_digest(stderr_path) != recorded["stderr"]):
-        raise api.StateError(
-            "maintenance captured output changed after its dispatch; supersession is unavailable")
-    for name, field in (("request.txt", "request_digest"),
-                        ("selection.json", "selection_digest"),
-                        ("authorization.json", "authorization_digest")):
-        path = directory / name
-        api.reject_symlink_ancestors(path, include_target=True)
-        if not isinstance(claim.get(field), str) or maintenance_evidence_digest(path) != claim[field]:
-            raise api.StateError(
-                "maintenance retained evidence changed after its dispatch; supersession is unavailable")
-    # The start record carries no digest in the claim, so verify its fields
-    # against the two records that bind it, as acceptance does.
-    try:
-        started = api.cloud_exact(api.cloud_json(reader.read_owned(
-            directory / "started.json", limit=MAINTENANCE_SMALL_RECORD_MAX_BYTES)), {
-            "schema_version", "claim_digest", "runtime_digest", "pid", "pgid", "started_unix_ns",
-        }, "maintenance actual native start")
-        started_matches = (
-            type(started["schema_version"]) is int and started["schema_version"] == 1
-            and started["claim_digest"] == process["claim_digest"]
-            and started["runtime_digest"] == api.canonical_digest(claim["runtime"])
-            and type(started["pid"]) is int and started["pid"] > 0
-            and type(started["pgid"]) is int and started["pgid"] == started["pid"]
-            and all(type(value) is int for value in (
-                process["started_unix_ns"], started["started_unix_ns"], process["finished_unix_ns"]))
-            and 0 < process["started_unix_ns"] <= started["started_unix_ns"] <= process["finished_unix_ns"])
-    except ValueError as error:
-        if str(error) != "authority input exceeds its byte bound":
-            raise
-        raise api.StateError(
-            "maintenance retained evidence changed after its dispatch; "
-            "supersession is unavailable") from error
-    except (api.StateError, KeyError, TypeError) as error:
-        raise api.StateError(
-            "maintenance retained evidence changed after its dispatch; "
-            "supersession is unavailable") from error
-    if not started_matches:
-        raise api.StateError(
-            "maintenance retained evidence changed after its dispatch; supersession is unavailable")
-    return stdout_raw
 
 
-def maintenance_supersession_classification(api: ModuleType, directory: Path) -> tuple[str, dict[str, Any]]:
-    """Classify one failed acceptance by replaying its evidence verification.
-
-    Only two mechanical outcomes are supersession grounds: the evidence exceeds
-    an acceptance read bound, or the reviewer stated no verdict. A stated
-    verdict with unresolved findings, and every other verification failure,
-    refuse here instead of being classified.
-    """
-    reader, _native, _processes = maintenance_native_modules(api)
-    try:
-        maintenance_native_evidence(api, directory)
-    except api.StateError as error:
-        if maintenance_resource_size_exceeded(error):
-            # Manifest-bound resource evidence (for example the reviewer
-            # transcript) is read through the controller's resource check, not
-            # the owned sidecar reader, so its size refusal arrives as a
-            # StateError naming the source rather than as a ValueError. The
-            # replay reaches that refusal before extracting the verdict from
-            # the captured output, so inspect the captured output first,
-            # verified against its process record: a verdict it states may
-            # bar the size ground.
-            stdout_raw = maintenance_captured_output(api, directory)
-            if maintenance_stdout_bars_size_supersession(api, stdout_raw):
-                raise api.StateError(
-                    "maintenance reviewer stated a verdict; supersession is unavailable") from error
-            maintenance_size_supersession_eligibility(api, directory, stdout_raw)
-            basis = maintenance_evidence_sizes(api, directory)
-            basis["evidence_files"].update(maintenance_manifest_evidence_sizes(api, directory))
-            return "evidence_exceeds_acceptance_bound", basis
-        if str(error) != "maintenance reviewer stated no verdict":
-            raise api.StateError(
-                "maintenance acceptance failure is not a mechanical supersession ground") from error
-        stdout_raw = reader.read_owned(directory / "stdout.jsonl", limit=api.NATIVE_STDOUT_MAX_BYTES)
-        messages = maintenance_reviewer_messages(api, stdout_raw)
-        if any(maintenance_message_states_verdict(api, message) for message in messages):
-            raise api.StateError(
-                "maintenance reviewer stated a verdict; supersession is unavailable") from error
-        # Bind the complete retained evidence, as the size ground does: the
-        # recheck compares every recorded entry, so a predecessor manifest or
-        # stderr deleted after supersession refuses before dispatch instead
-        # of surfacing only as an acceptance failure of the successor.
-        basis = {"stdout_digest": api.digest(stdout_raw), "stdout_bytes": len(stdout_raw),
-                 "reviewer_messages": len(messages)}
-        basis.update(maintenance_evidence_sizes(api, directory))
-        basis["evidence_files"].update(maintenance_manifest_evidence_sizes(api, directory))
-        return "reviewer_stated_no_verdict", basis
-    except ValueError as error:
-        # The owned reader is loaded as a separate published module instance, so
-        # its byte-bound refusal is matched by its exact message, not its class.
-        if str(error) != "authority input exceeds its byte bound":
-            raise api.StateError(
-                "maintenance acceptance failure is not a mechanical supersession ground") from error
-        # The size ground requires the captured output's verdict situation to
-        # be confirmable within its own bound, from output the process record
-        # vouches for. A completed dispatch never records output beyond that
-        # bound, so output that cannot be read back within it cannot ground
-        # supersession either.
-        stdout_raw = maintenance_captured_output(api, directory)
-        if maintenance_stdout_bars_size_supersession(api, stdout_raw):
-            raise api.StateError(
-                "maintenance reviewer stated a verdict; supersession is unavailable") from error
-        maintenance_size_supersession_eligibility(api, directory, stdout_raw)
-        basis = maintenance_evidence_sizes(api, directory)
-        basis["evidence_files"].update(maintenance_manifest_evidence_sizes(api, directory))
-        return "evidence_exceeds_acceptance_bound", basis
-    raise api.StateError("maintenance evidence verifies; run acceptance instead of superseding its claim")
 
 
-def maintenance_supersede_claim(api: ModuleType, args: Any) -> None:
-    """Advance an occupied claim by one generation for one mechanical failure.
-
-    The original claim and the failed run's evidence are preserved unchanged.
-    The procedure itself verifies, from actual evidence, that acceptance was
-    never established and that the acceptance failure is one of the two
-    mechanical kinds; the owner's explicit instruction is bound by digest.
-    """
-    reference = {"path": args.maintenance_originals, "digest": args.maintenance_originals_digest}
-    source, _checked, policy, registry = maintenance_context(api, reference)
-    reader, _native, _processes = maintenance_native_modules(api)
-    first = maintenance_claim_path(api, source)
-    if not first.exists() or first.is_symlink():
-        raise api.StateError("maintenance claim supersession requires its occupied first-generation claim")
-    record_path = maintenance_supersession_path(api, source)
-    if record_path.exists() or record_path.is_symlink():
-        raise api.StateError("maintenance claim was already superseded; supersession is available at most once")
-    claim_raw = api.necessity_private_read(first, api.NECESSITY_EVENT_MAX_BYTES)
-    claim = api.cloud_json(claim_raw)
-    if (not isinstance(claim, dict) or claim.get("record_type") != "accepted_maintenance_native_claim"
-            or claim.get("originals") != reference or "generation" in claim):
-        raise api.StateError("maintenance claim supersession requires its exact first-generation claim")
-    maintenance_supersession_instruction(api,
-        {"path": args.owner_instruction, "digest": args.owner_instruction_digest}, source)
-    directory = api.necessity_private_destination(claim["evidence_directory"], "maintenance native evidence")
-    correspondence = directory / "correspondence.json"
-    if correspondence.exists() or correspondence.is_symlink():
-        raise api.StateError("maintenance correspondence is already accepted; its claim cannot be superseded")
-    process = api.cloud_json(api.necessity_private_read(directory / "process.json", 64 * 1024))
-    manifest_value = process.get("manifest_path") if isinstance(process, dict) else None
-    if not isinstance(manifest_value, str):
-        raise api.StateError("maintenance supersession cannot verify its failed run's reviewer session")
-    try:
-        session_identity = api.resource_observations_from_manifest(Path(manifest_value))["root_session_identity"]
-    except api.StateError as error:
-        if not maintenance_resource_size_exceeded(error):
-            raise
-        # The manifest-bound evidence cannot be replayed when it exceeds its
-        # size bound, so fall back to the session identity the manifest itself
-        # records; the registry admission check below still applies to it, and
-        # the classification replay establishes the size failure itself.
-        manifest = api.read_bounded_json(Path(manifest_value), "resource manifest", outside_repository=False)
-        observations = manifest.get("resource_observations") if isinstance(manifest, dict) else None
-        session_identity = observations.get("root_session_identity") if isinstance(observations, dict) else None
-        if not isinstance(session_identity, dict):
-            raise api.StateError(
-                "maintenance supersession cannot verify its failed run's reviewer session") from error
-    admitted = (registry["reviewers"].get(session_identity.get("digest"))
-                if session_identity.get("status") == "observed" else None)
-    if session_identity.get("status") != "observed":
-        raise api.StateError("maintenance supersession cannot verify its failed run's reviewer session")
-    if admitted is not None:
-        # Supersession requires the failed session not to be registered as
-        # admitted at all: an ordinary reviewer_session_admission (or any
-        # other registry record) for the same session is admission too, not
-        # only a maintenance-specific one.
-        raise api.StateError("maintenance reviewer session is already admitted; its claim cannot be superseded")
-    classification, basis = maintenance_supersession_classification(api, directory)
-    # Bind the adoption-pin transition in every case, advanced or not, so the
-    # advancement check has exactly one route: the predecessor pin is the one
-    # the classification replay just verified in the superseded packet, and
-    # the successor pin is the adoption pin in force at this moment.
-    packet = claim.get("packet")
-    predecessor_pin = packet.get("adopted_control_commit") if isinstance(packet, dict) else None
-    successor_pin = policy["value"]["controller_adoption_commit"]
-    if not isinstance(predecessor_pin, str) or not re.fullmatch(r"[0-9a-f]{40}", predecessor_pin) \
-            or not isinstance(successor_pin, str) or not re.fullmatch(r"[0-9a-f]{40}", successor_pin):
-        raise api.StateError("maintenance claim supersession cannot bind its exact adoption pins")
-    record = {"schema_version": 1, "record_type": "accepted_maintenance_claim_supersession",
-              **maintenance_failure_identity(api, source),
-              "superseded_claim": {"path": str(first), "digest": api.digest(claim_raw)},
-              "classification": classification, "classification_basis": basis,
-              "owner_instruction": {"path": args.owner_instruction, "digest": args.owner_instruction_digest},
-              "predecessor_adopted_control_commit": predecessor_pin,
-              "successor_adopted_control_commit": successor_pin,
-              "generation": 2}
-    with api.with_lock(api.necessity_index(api.repository_root())) as pointer_lock:
-        api.fcntl.flock(pointer_lock.fileno(), api.fcntl.LOCK_EX)
-        if (record_path.exists() or record_path.is_symlink()
-                or api.necessity_private_read(first, api.NECESSITY_EVENT_MAX_BYTES) != claim_raw):
-            raise api.StateError("maintenance claim changed before its supersession was recorded")
-        reader.owned_directory(record_path.parent)
-        reader.write_new(record_path, reader.canonical(record))
-        reader.sync_directory(record_path.parent)
-    raw = reader.read_owned(record_path, limit=api.NECESSITY_EVENT_MAX_BYTES)
-    print(json.dumps({"supersession": {"path": str(record_path), "digest": api.digest(raw)},
-        "generation": 2, "classification": classification,
-        "correspondence_accepted": False, "source_resumed": False}, sort_keys=True))
 
 
 def maintenance_reference(
@@ -2759,17 +1775,43 @@ def retirement_successor_transition(api: ModuleType, transition: Any, retired: d
                 "retirement successor records an adopted advancement for an unchanged product baseline")
         verify_retirement_advancement(api, advancement, retired, child, scope)
     specifications = module.items(before, "required_specs")
-    workflow = (".project-agent-workflow/" if (root / ".project-agent-workflow/scripts/plan-execution-state.py").is_file()
-                else "") + "docs/agent/SPEC_PLAN_WORKFLOW.md"
-    if workflow not in specifications:
-        specifications.append(workflow)
+    prefix = (".project-agent-workflow/" if (root / ".project-agent-workflow/scripts/execution-state-core.py").is_file()
+              else "")
+    # The workflow specification was renamed (SPEC_PLAN_WORKFLOW.md ->
+    # SPEC_PRESERVED_PLANS.md, #136 D-4 B5); the two spellings name one
+    # specification across the rename, so each commit is read under
+    # whichever spelling it contains.
+    workflow_names = {prefix + "docs/agent/SPEC_PLAN_WORKFLOW.md",
+                      prefix + "docs/agent/SPEC_PRESERVED_PLANS.md"}
+
+    def specification_bytes(head: str, relative: str) -> bytes | None:
+        try:
+            return api.git_output(root, "show", f"{head}:{relative}")
+        except api.StateError:
+            return None
+
+    def workflow_bytes(head: str) -> bytes | None:
+        for relative in sorted(workflow_names):
+            content = specification_bytes(head, relative)
+            if content is not None:
+                return content
+        return None
+
+    if not workflow_names.intersection(specifications):
+        specifications.append(prefix + "docs/agent/SPEC_PRESERVED_PLANS.md")
     adopted = child["execution_policy"]["value"]["controller_adoption_commit"]
     for relative in specifications:
+        if relative in workflow_names:
+            old = workflow_bytes(retired["source_head"])
+            new = workflow_bytes(child["source_head"])
+            if old is None or new is None or (
+                    old != new and workflow_bytes(adopted) != new):
+                raise api.StateError(
+                    "retirement successor changed a protected required specification: " + relative)
+            continue
         old = api.git_output(root, "show", f"{retired['source_head']}:{relative}")
         new = api.git_output(root, "show", f"{child['source_head']}:{relative}")
-        if old != new and (relative not in {"docs/agent/SPEC_PLAN_WORKFLOW.md",
-                ".project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md"}
-                or api.git_output(root, "show", f"{adopted}:{relative}") != new):
+        if old != new:
             raise api.StateError(
                 "retirement successor changed a protected required specification: " + relative)
     published_policy(api, retired["execution_policy"], child["execution_policy"])

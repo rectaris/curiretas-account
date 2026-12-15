@@ -51,9 +51,9 @@ def active_contracts(root: Path) -> list[tuple[Path, str, str]]:
 
 
 def current_work_message(root: Path) -> str:
-    controller = ".project-agent-workflow/scripts/plan-execution-state.py"
+    controller = ".project-agent-workflow/scripts/execution-state-core.py"
     if not (root / controller).is_file():
-        controller = "scripts/plan-execution-state.py"
+        controller = "scripts/execution-state-core.py"
     read_command = f"python3 {controller} current-work"
     if not (root / controller).is_file():
         if not (root / "docs/agent/delegation-policy.json").is_file():

@@ -6,7 +6,7 @@ prose, after a formal validation failure, or before broad integration when a
 material tool or current-system assumption is uncertain.
 
 Project policy is normative. `.project-agent-workflow/docs/agent/SPEC_DECISION_AUDIT.md`,
-`.project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md`, and `.project-agent-workflow/docs/agent/SPEC_SECURITY.md` decide
+`.project-agent-workflow/docs/agent/SPEC_ORCHESTRATION.md`, and `.project-agent-workflow/docs/agent/SPEC_SECURITY.md` decide
 every question this reference touches. This reference adds no authority: it
 grants no independent diagnosis, no independent repair, no numbered
 investigation plan, no parallel execution, and no external write.
@@ -58,7 +58,7 @@ Each existing effect-facing gate rechecks the current source, policy, ownership
 and permitted operation independently.
 
 For adopted `necessity-1` with `execution_mode: parent_direct`, use the existing
-serial parent-direct path in `SPEC_PLAN_WORKFLOW.md`. Observed counts and old
+serial parent-direct path in `SPEC_ORCHESTRATION.md`. Observed counts and old
 stops stay historical evidence, not prospective count ceilings or unused
 authority. Historical worker/count/epoch instructions apply only to an execution
 whose verified original governing policy requires them, never because current
@@ -73,7 +73,7 @@ Identify the requested outcome first, then the evidence that a decision is
 already accepted. Accepted evidence is a checked plan record, the `## Decisions`
 section of the authorized active plan, or an explicit owner instruction.
 
-Use `.project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md` section `Owner-approved development boundaries`.
+Use `.project-agent-workflow/docs/agent/SPEC_ORCHESTRATION.md` section `Owner-approved development boundaries`.
 
 This skill adds no separate owner-return list.
 Resolve the original approval, current task baseline and actual proposed
@@ -126,13 +126,12 @@ authority, branch rules and conflicts; add no push, fallback, registry or budget
 Run this preflight before writing long plan prose, not after.
 
 Use the repository's existing shared plan authoring check rather than a new
-form. Both the root and the generated plan creation commands route into
-`plan_authoring.py`, which derives the correspondence and the digests.
+form. The retained `plan_authoring.py` derives the correspondence and the
+digests.
 
 After maintained-state restoration and the existing operation gate permit
-diagnostic work, run the existing root `create-root-plan.py check` or generated
-`create-plan.sh --check`, as applicable, with
-`--input <authoring-input.json> --scope-candidates`.
+diagnostic work, run the retained `plan_authoring.py check`, as applicable,
+with `--input <authoring-input.json> --scope-candidates`.
 Compare the ordinary report's candidate paths and source locations with the
 explicit write_scope before admitting the plan. Existing wildcard coverage
 needs no extra literal entry; absent, unsupported and dynamic correspondence

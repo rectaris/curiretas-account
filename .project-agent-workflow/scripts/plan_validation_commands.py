@@ -29,8 +29,6 @@ PYTHON_SCRIPT_ARGUMENTS = {
     "scripts/check-root-agent-policy.py": {(), ("--include-holdout",)},
     ".project-agent-workflow/scripts/check-external-service-policy.py": {("check",)},
     ".project-agent-workflow/scripts/check-codex-toml.py": {()},
-    ".project-agent-workflow/scripts/lint-plan-docs.py": {()},
-    ".project-agent-workflow/scripts/format-plan-docs.py": {("--check",)},
     ".project-agent-workflow/scripts/security-static-check.py": {(), ("--changed",), ("--managed",)},
     ".project-agent-workflow/scripts/structure-map.py": {("--check",)},
     ".project-agent-workflow/scripts/plan_validation_commands.py": {("--self-test",)},
@@ -45,13 +43,9 @@ PYTHON_ISOLATED_SCRIPT_ARGUMENTS = {
 }
 VALIDATE_CHANGES_FLAGS = frozenset({"--all", "--staged", "--print-only", "--json"})
 SHELL_SCRIPT_ARGUMENTS = {
-    ".project-agent-workflow/scripts/lint-plan-docs.sh": {()},
-    ".project-agent-workflow/scripts/format-plan-docs.sh": {("--check",)},
     ".project-agent-workflow/scripts/check-agent-completion.sh": {()},
 }
 DIRECT_SCRIPT_ARGUMENTS = {
-    ".project-agent-workflow/scripts/lint-plan-docs.sh": {()},
-    ".project-agent-workflow/scripts/format-plan-docs.sh": {("--check",)},
     ".project-agent-workflow/scripts/check-agent-completion.sh": {()},
 }
 NPM_VALIDATION_SCRIPTS = frozenset({"build", "test", "test:unit", "lint", "typecheck", "verify"})
@@ -369,6 +363,19 @@ def parse_validation_commands(
 
 def load_planlib() -> ModuleType:
     candidate = Path(__file__).with_name("planlib.py")
+    if not candidate.is_file():
+        # Stage D-5R B4 retired the managed planlib; in the template's
+        # own repository the witness-map validation this module
+        # performs is over historical manifests, so the pinned era
+        # planlib is the surviving implementation (Amendment 11).
+        # Generated projects without that fixture tree keep the
+        # original refusal.
+        era_candidate = (
+            Path(__file__).resolve().parents[3]
+            / "tests/fixtures/execution-state-era/managed/planlib.py"
+        )
+        if era_candidate.is_file():
+            candidate = era_candidate
     if not candidate.is_file():
         raise ValidationCommandError("could not locate managed planlib.py")
     spec = importlib.util.spec_from_file_location("plan_validation_commands_planlib", candidate)
