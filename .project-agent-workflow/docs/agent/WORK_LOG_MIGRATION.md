@@ -20,7 +20,7 @@ After adoption, the normative rules are in `SPEC_WORK_LOG.md`; this guide is the
 ### 1. Freeze new plan creation
 
 From the adoption date, do not create new numbered plans.
-The generated guidance already states this (the Development Recording section of `.project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md` and the recording rule in the generated `AGENTS.md`); make sure the project's own instructions do not contradict it.
+The generated guidance already states this (the recording workflow in `.project-agent-workflow/docs/agent/SPEC_WORK_LOG.md` and the recording rule in the generated `AGENTS.md`); make sure the project's own instructions do not contradict it.
 
 ### 2. Inventory the open plans
 

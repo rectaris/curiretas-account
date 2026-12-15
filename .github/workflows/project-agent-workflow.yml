@@ -9,7 +9,6 @@ on:
       - ".githooks/**"
       - ".github/hooks/**"
       - "docs/agent/**"
-      - "docs/plan/**"
       - "AGENTS.md"
       - ".github/workflows/project-agent-workflow.yml"
   push:
@@ -22,7 +21,6 @@ on:
       - ".githooks/**"
       - ".github/hooks/**"
       - "docs/agent/**"
-      - "docs/plan/**"
       - "AGENTS.md"
       - ".github/workflows/project-agent-workflow.yml"
   workflow_dispatch:
@@ -98,9 +96,6 @@ jobs:
         run: |
           set -eu
           python3 -I .project-agent-workflow/scripts/lint-python.py
-          python3 .project-agent-workflow/scripts/lint-plan-docs.py
-          python3 .project-agent-workflow/scripts/format-plan-docs.py --check
           python3 .project-agent-workflow/scripts/check-codex-toml.py
           python3 .project-agent-workflow/scripts/structure-map.py --check
           python3 .project-agent-workflow/scripts/security-static-check.py --managed
-          sh .project-agent-workflow/scripts/check-agent-completion.sh --plans-only

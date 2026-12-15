@@ -107,8 +107,8 @@ DEFAULT_ROOT_RELATIVE_DIRECTORY = ".local/state/project-agent-workflow/task-work
 # one directory above it in this repository. Probing both keeps the root and
 # generated copies of every caller byte-identical.
 MANAGER_CANDIDATES = (
-    ".project-agent-workflow/scripts/manage-plan-worktrees.py",
-    "scripts/manage-plan-worktrees.py",
+    ".project-agent-workflow/scripts/manage-task-worktrees.py",
+    "scripts/manage-task-worktrees.py",
 )
 GUARD_CANDIDATES = (
     "worktree_guard.py",

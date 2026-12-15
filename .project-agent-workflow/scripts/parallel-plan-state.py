@@ -92,10 +92,11 @@ SESSION_SERIAL_PATHS = (
     "hooks", "scripts/project_workflow/__init__.py",
     "scripts/project_workflow/worktree_guard.py",
     "scripts/project_workflow/plan_authoring.py",
+    "scripts/project_workflow/sandbox_runtime.py",
 )
 SESSION_SERIAL_COMMANDS = (
-    "parallel-plan-state.py", "plan-execution-state.py", "run-parallel-plans.py",
-    "run-sandboxed-plan-worker.py", "manage-plan-worktrees.py", "worktree_guard.py",
+    "parallel-plan-state.py", "plan-execution-state.py", "execution-state-core.py", "run-parallel-plans.py",
+    "run-sandboxed-plan-worker.py", "sandbox_runtime.py", "manage-task-worktrees.py", "manage-plan-worktrees.py", "worktree_guard.py",
     "plan_validation_commands.py", "complete-plan.sh", "finalize-active-plan.sh",
     "check-agent-completion.sh", "check-root-agent-policy.py", "planlib.py",
     "lint-plan-docs.py", "lint-project-workflow.sh", "check-copier-template.py",
@@ -105,7 +106,7 @@ SESSION_SERIAL_COMMANDS = (
     "check-agent-log-manifest.py", "agent_log_manifest.py", "lint-python.py",
 )
 SESSION_SERIAL_SPECS = (
-    "SPEC_PLAN_WORKFLOW.md", "SPEC_SECURITY.md", "SPEC_GIT_RETIREMENT.md",
+    "SPEC_PLAN_WORKFLOW.md", "SPEC_PRESERVED_PLANS.md", "SPEC_SECURITY.md", "SPEC_GIT_RETIREMENT.md",
     "SPEC_ORCHESTRATION.md", "SPEC_AGENT_LOGGING.md", "spec-index.yaml",
 )
 SESSION_BINDING_KEYS = {
@@ -151,6 +152,7 @@ GROUP_AUTHORITY_DENY_PATHS = (
     "scripts/lint-project-workflow.sh",
     "scripts/plan_validation_commands.py",
     "scripts/plan-execution-state.py",
+    "scripts/execution-state-core.py",
     "scripts/parallel-plan-state.py",
     "scripts/run-sandboxed-plan-worker.py",
     "scripts/run-parallel-plans.py",
@@ -159,6 +161,7 @@ GROUP_AUTHORITY_DENY_PATHS = (
     ".project-agent-workflow/scripts/lint-project-workflow.sh",
     ".project-agent-workflow/scripts/plan_validation_commands.py",
     ".project-agent-workflow/scripts/plan-execution-state.py",
+    ".project-agent-workflow/scripts/execution-state-core.py",
     ".project-agent-workflow/scripts/parallel-plan-state.py",
     ".project-agent-workflow/scripts/run-sandboxed-plan-worker.py",
     ".project-agent-workflow/scripts/run-parallel-plans.py",
@@ -307,6 +310,20 @@ def exact_object(value: Any, keys: set[str], label: str) -> dict[str, Any]:
             f"{label} has unexpected keys (missing: {missing}, unexpected: {extra})"
         )
     return value
+
+
+def resolve_specification_path(root: Path, relative: str) -> Path:
+    # SPEC_PLAN_WORKFLOW.md is a permanent alias of SPEC_PRESERVED_PLANS.md
+    # (#136 D-4 B5): a preserved plan declares the name its era shipped,
+    # while the tree carries the current name. Only this pair resolves,
+    # and only when the declared spelling is absent from the tree; the
+    # declared spelling stays the record key, so digest-bound historical
+    # plans are never rewritten.
+    candidate = root / relative
+    if candidate.is_file() or Path(relative).name != "SPEC_PLAN_WORKFLOW.md":
+        return candidate
+    renamed = root / (relative[: -len("SPEC_PLAN_WORKFLOW.md")] + "SPEC_PRESERVED_PLANS.md")
+    return renamed if renamed.is_file() else candidate
 
 
 def read_bounded_bytes(path: Path, label: str, maximum: int = MAX_BYTES) -> bytes:
@@ -1534,7 +1551,7 @@ def require_event_chain(state: dict[str, Any]) -> None:
 def worktree_manager():
     name = "parallel_session_worktree_manager"
     if name not in sys.modules:
-        path = Path(__file__).with_name("manage-plan-worktrees.py")
+        path = Path(__file__).with_name("manage-task-worktrees.py")
         spec = importlib.util.spec_from_file_location(name, path)
         if spec is None or spec.loader is None:
             raise GroupError("managed worktree command is unavailable")
@@ -2265,7 +2282,8 @@ def group_init(args: argparse.Namespace) -> None:
                 raise GroupError("session group initialization requires two live plans")
             specifications = {
                 relative: digest(read_bounded_bytes(
-                    root / relative, "required specification", MAX_BYTES * 8))
+                    resolve_specification_path(root, relative),
+                    "required specification", MAX_BYTES * 8))
                 for relative in manifest["required_specs"] if relative != "none"
             }
             member["session_binding"] = None

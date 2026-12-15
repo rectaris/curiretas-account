@@ -321,12 +321,13 @@ def select_commands(paths: list[str], diff_mode: str) -> list[list[str]]:
     if any(path.endswith(".toml") or path.startswith(".codex/") for path in paths) and existing(".project-agent-workflow/scripts/check-codex-toml.py"):
         add_command(commands, ["python3", ".project-agent-workflow/scripts/check-codex-toml.py"])
 
-    managed_plan_format = uses_managed_plan_format()
-    if managed_plan_format and any(path.startswith("docs/plan/") or path.startswith(".project-agent-workflow/scripts/") for path in paths) and existing(".project-agent-workflow/scripts/lint-plan-docs.py"):
-        add_command(commands, ["python3", ".project-agent-workflow/scripts/lint-plan-docs.py"])
-
-    if managed_plan_format and any(path.startswith("docs/plan/") for path in paths) and existing(".project-agent-workflow/scripts/format-plan-docs.py"):
-        add_command(commands, ["python3", ".project-agent-workflow/scripts/format-plan-docs.py", "--check"])
+    # Stage D-5R B4 (#136) retired the managed plan-docs lint/format
+    # helpers from the template, and round 9 (Amendment 20, consultation
+    # r9 Q1) retired their selection here as well: the shipped selector
+    # never emits a command whose target the template no longer ships,
+    # so the shipped selector/allowlist pair agrees on the post-update
+    # surface. The root selector keeps its own emission for the root
+    # tree's retained contract.
 
     if (
         any(

@@ -7,7 +7,7 @@ description: Identify important unstated decisions before implementation or plan
 
 1. Read the user request, the relevant active plan when one exists, `.project-agent-workflow/docs/agent/spec-index.yaml`, and its routed project specs. At startup or resume, first read `references/implementation-preflight.md`, section Startup And Resume From Maintained State, and use the adopted current-work/advisory entry to recover accepted decisions and unresolved work without prior conversation.
 2. Read `.project-agent-workflow/docs/agent/SPEC_DECISION_AUDIT.md` directly.
-3. Read `.project-agent-workflow/docs/agent/SPEC_PLAN_WORKFLOW.md` when plan lifecycle files are in scope.
+3. Read the plan-workflow specification routed by `docs/agent/spec-index.yaml` when plan lifecycle files are in scope.
 4. Separate explicit requirements from inferred gaps.
 5. Include only choices that can materially affect implementation, validation, lifecycle, storage, security, or artifact boundaries.
 6. Compare viable approaches and recommend a direction when the available context supports one.

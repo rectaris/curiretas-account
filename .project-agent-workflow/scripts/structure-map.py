@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 ROOT = Path.cwd()
-REQUIRED = ["AGENTS.md", ".project-agent-workflow/docs/agent/spec-index.yaml", "docs/plan/plan.md"]
+REQUIRED = ["AGENTS.md", ".project-agent-workflow/docs/agent/spec-index.yaml", "docs/work-log/index.md"]
 
 
 def policy_errors() -> list[str]:

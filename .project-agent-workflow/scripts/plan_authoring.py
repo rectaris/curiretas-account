@@ -31,6 +31,11 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+# The authoring CLI is an entry point: importing the sibling modules must
+# not leave bytecode behind in the caller's tree (the retired root entry
+# wrapper carried this same rule).
+sys.dont_write_bytecode = True
+
 
 # --- active plan index grammar: keep byte-identical across enforcing commands ---
 ACTIVE_INDEX_TITLE = "# Active Plan"
@@ -1526,7 +1531,9 @@ def plan_relative_path(document: dict[str, Any], plan_id: str) -> str:
 def read_index_rows(root: Path) -> list[tuple[str, str, str]]:
     index_path = root / "docs/plan/plan.md"
     if not index_path.is_file():
-        raise AuthoringError("missing docs/plan/plan.md")
+        # Stage D-3 (#136) retired the shipped active index: an absent
+        # index is an empty index, and the write path recreates it.
+        return []
     try:
         return parse_active_index(read_active_index(index_path))
     except ActiveIndexError as exc:

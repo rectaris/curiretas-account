@@ -611,7 +611,7 @@ def collect(args: Any, inputs: Any) -> int:
         if inheritance is None:
             raise ExecutionError("native turn-zero hook evidence is missing")
         controller.review_turn_zero_from_manifest(manifest, session, record["packet_digest"], inheritance)
-        command = [sys.executable, str(scripts / "plan-execution-state.py")]
+        command = [sys.executable, str(scripts / "execution-state-core.py")]
         if purpose == "route":
             evidence = {"schema_version": 1, "probe_packet_digest": record["packet_digest"],
                         "manifest_digest": manifest_digest, "reviewer_session_digest": session,

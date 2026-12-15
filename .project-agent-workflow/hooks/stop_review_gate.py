@@ -61,9 +61,9 @@ def unretired_task(repo: Path) -> str | None:
         check=False,
         timeout=5,
     )
-    manager = ".project-agent-workflow/scripts/manage-plan-worktrees.py"
+    manager = ".project-agent-workflow/scripts/manage-task-worktrees.py"
     if not (repo / manager).is_file():
-        manager = "scripts/manage-plan-worktrees.py"
+        manager = "scripts/manage-task-worktrees.py"
     if result.returncode != 0:
         # A shipped guard that cannot answer leaves retained state unknown, and
         # an unknown answer is not evidence of a retired task.

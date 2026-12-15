@@ -480,6 +480,29 @@ def historical_contract_snapshot(
 ) -> list[dict[str, Any]]:
     index_relative = "docs/plan/replanned.md"
     index_path = ROOT / index_relative
+    if not index_path.is_file():
+        # An intentionally absent index (batch D3-B8) snapshots as empty
+        # history, but committed replanned history must never vanish
+        # silently: if HEAD still carries non-empty rows, refuse.
+        if rows:
+            raise RestructureError(
+                "replanned plan index is missing but verification carries rows"
+            )
+        committed_absent = committed_file_bytes(index_relative)
+        if committed_absent is not None:
+            try:
+                committed_rows_absent = replanned_rows(
+                    committed_absent.decode("utf-8")
+                )
+            except UnicodeDecodeError as exc:
+                raise RestructureError(
+                    "committed replanned plan index is not UTF-8"
+                ) from exc
+            if committed_rows_absent:
+                raise RestructureError(
+                    "replanned plan index rewrites committed history"
+                )
+        return []
     index_data = read_regular_file(index_path, index_relative)
     try:
         index_text = index_data.decode("utf-8")
@@ -1282,7 +1305,16 @@ def validate_current_plan_rules(manifest: dict[str, str | list[str]], label: str
     expected_specs = set(default_reads)
     for task_type in task_types:
         expected_specs.update(routes[task_type])
-    missing_specs = sorted(expected_specs - set(required_specs))
+    # Preserved manifests written before the D-4 specification split
+    # declare SPEC_PLAN_WORKFLOW.md; that name is a permanent alias of
+    # SPEC_PRESERVED_PLANS.md for route checking, so a successor
+    # manifest bound by a historical contract satisfies the renamed
+    # route entry by its old name.
+    declared_specs = {
+        spec.replace("SPEC_PLAN_WORKFLOW.md", "SPEC_PRESERVED_PLANS.md")
+        for spec in required_specs
+    }
+    missing_specs = sorted(expected_specs - declared_specs)
     if missing_specs:
         raise RestructureError(f"{label} required_specs is missing: {', '.join(missing_specs)}")
     overlap = sorted((set(write_scope) - {"none"}) & (set(context_files) - {"none"}))
@@ -3391,6 +3423,20 @@ def repair_controller(control_worktree: Any = None):
         if (read_regular_file(script, "physical repair controller", max_bytes=MAX_REPAIR_JOURNAL_BYTES) != code
                 or bool(script.stat().st_mode & 0o111) != (mode == b"100755")):
             raise RestructureError("physical repair controller differs from its published adoption")
+        # Stage D-2 (#136): executing the adopted wrapper immediately loads
+        # the adjacent extracted core, so authenticate the physical core
+        # against the same adoption pin before the wrapper bytes run. A
+        # pin that predates the extraction publishes no core and needs none.
+        core_entry = repair_published_file(
+            pin, str(PurePosixPath(relative).with_name("execution-state-core.py")), optional=True)
+        if core_entry is not None:
+            core_mode, core_code = core_entry
+            core_script = script.with_name("execution-state-core.py")
+            reject_filesystem_symlinks(core_script, include_target=True)
+            if (read_regular_file(core_script, "physical execution state core",
+                                  max_bytes=MAX_REPAIR_JOURNAL_BYTES) != core_code
+                    or bool(core_script.stat().st_mode & 0o111) != (core_mode == b"100755")):
+                raise RestructureError("physical execution state core differs from its published adoption")
         name = "restructure_repair_controller_" + sha256(os.fsencode(script))[7:23]
         api = ModuleType(name)
         api.__file__ = str(script)
@@ -5350,7 +5396,11 @@ def validate_schema_three_spec(
         )
         expected_dirty = dirty_product_paths()
         active_text, rows, _ = current_active_records()
-        replanned_text = REPLANNED_INDEX.read_text(encoding="utf-8")
+        replanned_text = (
+            REPLANNED_INDEX.read_text(encoding="utf-8")
+            if REPLANNED_INDEX.exists()
+            else "# Replanned Plan Index\n\nid\tpath\tcontract\n"
+        )
         return {
             "operation": "rebind",
             "pending_standing_adoption": adoption,
@@ -10236,9 +10286,14 @@ def verify_repository_contracts(
     validate_active_plan_context_files()
     validate_live_plan_archived_context_references()
     validate_live_plan_reference_targets()
-    if not REPLANNED_INDEX.is_file():
-        raise RestructureError("missing docs/plan/replanned.md")
-    rows = replanned_rows(REPLANNED_INDEX.read_text(encoding="utf-8"))
+    # Stage D-3 (#136) retired the shipped replanned index, and the update
+    # validator classifies its deletion as safe: an absent index is an
+    # empty index, not a defect (batch D3-B8).
+    rows = (
+        replanned_rows(REPLANNED_INDEX.read_text(encoding="utf-8"))
+        if REPLANNED_INDEX.is_file()
+        else []
+    )
     immutable_history = historical_contract_snapshot(rows)
     baseline_content = rebind_baseline_content()
     rebind_records = load_rebind_baseline()
