@@ -50,7 +50,7 @@ Do not start new execution from a converted plan file.
 
 ### 5. Start the completion records
 
-For work that finishes after adoption, write a completion record under `docs/work-log/`, starting from `docs/work-log/TEMPLATE.md`, and add its row to `docs/work-log/index.md`.
+For work that finishes after adoption, write a completion record under `docs/work-log/`, starting from `docs/work-log/TEMPLATE.md`. The index `docs/work-log/index.md` is generated from the completion records, so writing the record is enough; do not add a row to the index by hand.
 For a theme Issue, write one record per finished large stage and a final record when the Issue closes.
 Records for work that finished before adoption are optional; when one is written, mark its record type as retrospective.
 

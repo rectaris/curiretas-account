@@ -68,7 +68,33 @@ The flag declares copy intent; it does not prove erased history, every bare layo
 
 The final validator rejects changes to existing project-owned or unclassified paths except the insertion of an absent `model` or `model_reasoning_effort` default, the replacement of a declared retired `gpt-5.3-codex-spark` model with `gpt-5.6-terra`, and the exact recognized sequential-worker transition. Replacing any other model field the project already declared is rejected.
 
+The final validator also rejects a result in which a file matching the updated inventory's `copier_managed` patterns exists on disk but is untracked because the destination's own ignore rules match it. Copier renders such a file, yet it never appears in `git status`, is not staged by `git add -A`, and silently misses the update commit. The rejection names each path and the ignore rule that caught it (`git check-ignore -v`). The validator never edits project-owned ignore files or force-adds files: the destination fixes its ignore rule, or tracks the file explicitly with `git add -f`, and reruns the validation. Update-time noise that Copier never ships (`__pycache__`, `*.pyc`) is exempt, and seeded project-owned paths are out of scope.
+
 In a changed agent profile, every line the project already had must survive byte for byte and in place. The only permitted rewrite substitutes `gpt-5.6-terra` for the retired value on its own `model` line, keeping that line's key, quoting and comment. An inserted default must take the form `field = "value"` with optional leading indentation, and a final line without a newline may gain only the newline that precedes an inserted default.
+
+## Handling Divergence From The Template
+
+A project's Copier-managed files can drift away from the template between updates: a project may edit a managed file for its own reasons, or keep an older shape after the template has moved on.
+
+The template-side inventory command `scripts/inventory-downstream-divergence.py` in the template repository lists those divergences per project, against both the template version the project has adopted and a candidate version.
+
+The inventory is not a gate.
+
+A listed divergence never fails an update or a release by itself; it is a work item to resolve, not a permanent record of an accepted difference.
+
+Handle each divergence under the project's own unification issue, following these rules:
+
+- The default is to align the file with the template's design.
+- A small divergence is tracked as an item in the unification issue; a divergence whose alignment is large work, or whose review condition is far off, is split out into its own issue linked from the unification issue.
+- The only exception is a change that is necessary to deal with a problem that is actually happening (for example, a job timeout added so a runaway job cannot consume the project's monthly CI allowance).
+  Record the reason and the condition for reviewing it in the issue, and keep the issue open instead of closing it as accepted.
+  When the problem is resolved, or the template adopts the change, align the file and close the issue.
+- A divergence with no problem behind it is aligned actively rather than left in place.
+- A divergence where the project is ahead of the template (the project added a check the template does not have yet) is aligned in the other direction when it belongs in the template: propose it to the template instead of simply reverting the project.
+
+Do not record divergences in a project document as a standing allowance.
+
+The open issue is the record, and closing it is what shows the divergence is gone.
 
 ## Bridge Files
 

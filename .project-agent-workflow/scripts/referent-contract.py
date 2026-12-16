@@ -548,6 +548,10 @@ def command_finalize_labels(args: argparse.Namespace) -> None:
     path = Path(args.contract)
     contract = load_contract(path)
     require_state(contract, "referents_sealed")
+    blocking_unknowns = [item["id"] for item in contract["unknowns"] if item["blocks_naming"]]
+    naming = [item["id"] for item in contract["referents"] if item["naming_decision"] == "label"]
+    if blocking_unknowns and naming:
+        raise ContractError(f"naming-blocking unknowns remain: {', '.join(blocking_unknowns)}")
     pending = [item["id"] for item in contract["referents"] if item["naming_decision"] == "pending"]
     if pending:
         raise ContractError(f"label decisions remain pending: {', '.join(pending)}")

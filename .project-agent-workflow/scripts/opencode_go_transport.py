@@ -26,6 +26,7 @@ and the root and generated copies stay byte-identical.
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import dataclasses
 import errno
@@ -42,6 +43,7 @@ import stat
 import sys
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -203,6 +205,15 @@ SESSION_PATTERN = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 CREDENTIAL_PATTERN = re.compile(r"\A[\x21-\x7e]{8,4096}\Z")
 ENVIRONMENT_NAME_PATTERN = re.compile(r"\A[A-Z][A-Z0-9_]{0,63}\Z")
 
+# The parent relay may reach the fixed upstream through the egress proxy of
+# the environment it runs in. Only the two conventional variable names are
+# read, the lower-case one first, and only in the parent process: the proxy
+# settings name a route to the one fixed destination, never a destination
+# itself, so they are not part of the child's configuration.
+PROXY_ENVIRONMENT_NAMES = ("https_proxy", "HTTPS_PROXY")
+PROXY_HOST_PATTERN = re.compile(r"\A[A-Za-z0-9._:-]{1,255}\Z")
+DEFAULT_PROXY_PORT = 80
+
 
 class TransportError(RuntimeError):
     """Raised when the transport refuses to start, forward, or continue.
@@ -249,6 +260,103 @@ class _Secret:
 
     def __copy__(self) -> Any:
         raise TypeError("an OpenCode Go credential must not be copied")
+
+
+@dataclasses.dataclass(frozen=True)
+class ProxySettings:
+    """Name the egress proxy the parent relay dials to reach the upstream.
+
+    The settings deliberately hold no destination: the CONNECT target always
+    comes from the relay's UpstreamTarget, so a proxy setting can change the
+    route but never where an authorized request goes. The proxy userinfo is
+    wrapped in _Secret and held to the same standard as the upstream key,
+    because it is a credential of the environment the parent runs in.
+    """
+
+    host: str
+    port: int = DEFAULT_PROXY_PORT
+    authorization: _Secret | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.host, str) or not PROXY_HOST_PATTERN.fullmatch(self.host):
+            raise TransportError("the proxy host must be an ordinary host name")
+        if not isinstance(self.port, int) or isinstance(self.port, bool):
+            raise TransportError("the proxy port must be an integer")
+        if not 0 < self.port <= 65535:
+            raise TransportError("the proxy port must be a valid TCP port")
+        if self.authorization is not None and not isinstance(self.authorization, _Secret):
+            raise TransportError("the proxy authorization must be a held secret")
+
+
+def resolve_proxy_settings(raw: str) -> ProxySettings:
+    """Parse one proxy URL, or refuse it without naming any part of it.
+
+    Only the plain-HTTP CONNECT form is admitted, because that is how the
+    parent reaches an egress proxy. Anything ambiguous fails closed: the
+    caller must never fall back to a direct connection on the strength of a
+    proxy value it could not read exactly.
+    """
+
+    if not isinstance(raw, str) or not raw.strip() or raw != raw.strip():
+        raise TransportError("the proxy setting is empty or padded")
+    if any(ord(character) <= 0x20 or ord(character) == 0x7F for character in raw):
+        raise TransportError("the proxy setting contains whitespace or control characters")
+    if "\\" in raw:
+        raise TransportError("the proxy setting contains a backslash")
+    try:
+        parsed = urllib.parse.urlsplit(raw)
+    except ValueError:
+        raise TransportError("the proxy setting is not a readable URL") from None
+    if parsed.scheme != "http":
+        raise TransportError("the proxy setting must name a plain HTTP proxy")
+    if parsed.path or parsed.query or parsed.fragment:
+        raise TransportError("the proxy setting must not carry a path, query, or fragment")
+    if parsed.netloc.count("@") > 1:
+        raise TransportError("the proxy setting carries an ambiguous authority")
+    host = parsed.hostname
+    if host is None or not PROXY_HOST_PATTERN.fullmatch(host):
+        raise TransportError("the proxy setting must name an ordinary proxy host")
+    try:
+        port = parsed.port
+    except ValueError:
+        raise TransportError("the proxy setting carries an unreadable port") from None
+    if port is None:
+        port = DEFAULT_PROXY_PORT
+    elif not 0 < port <= 65535:
+        raise TransportError("the proxy setting carries an invalid port")
+    authorization: _Secret | None = None
+    if parsed.username is not None:
+        try:
+            username = urllib.parse.unquote(parsed.username, errors="strict")
+            password = urllib.parse.unquote(parsed.password or "", errors="strict")
+        except (UnicodeDecodeError, ValueError):
+            raise TransportError("the proxy userinfo cannot be decoded") from None
+        if not username:
+            raise TransportError("the proxy userinfo must name a user")
+        encoded = base64.b64encode(f"{username}:{password}".encode("utf-8"))
+        authorization = _Secret(f"Basic {encoded.decode('ascii')}")
+    return ProxySettings(host=host, port=port, authorization=authorization)
+
+
+def _proxy_settings_from_environment() -> ProxySettings | None:
+    """Resolve the parent environment's proxy once, failing closed.
+
+    A variable that is present but unreadable refuses the start instead of
+    deferring to the next variable or to a direct connection: an environment
+    that declares a proxy is one where the direct route is not the route the
+    operator chose.
+    """
+
+    for name in PROXY_ENVIRONMENT_NAMES:
+        if name in os.environ:
+            return resolve_proxy_settings(os.environ[name])
+    return None
+
+
+# Sentinel for create_transport's proxy argument: the caller did not choose,
+# so the parent environment decides. None is a real choice (no proxy), so it
+# cannot double as the unset marker.
+_PROXY_UNSET: Any = object()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1245,6 +1353,7 @@ class _Relay:
         authorize: AuthorizationCallback,
         limits: TransportLimits,
         target: UpstreamTarget,
+        proxy: ProxySettings | None = None,
     ) -> None:
         self.socket_path = socket_path
         self.model = model
@@ -1255,6 +1364,7 @@ class _Relay:
         self._authorize = authorize
         self.limits = limits
         self.target = target
+        self.proxy = proxy
         self.state = _RelayState(limits)
         self._active_lock = threading.Lock()
         self._active_upstream: set[http.client.HTTPConnection] = set()
@@ -1351,6 +1461,31 @@ class _Relay:
             with contextlib.suppress(Exception):
                 peer.shutdown(socket.SHUT_RDWR)
 
+    def _break_connect_at_deadline(
+        self,
+        connection: http.client.HTTPConnection,
+        established: threading.Event,
+    ) -> None:
+        """Break a connection whose establishment outlives the deadline.
+
+        The socket timeout bounds each individual read, so a peer that keeps
+        dribbling bytes (a proxy trickling CONNECT response headers is the
+        concrete case) can hold connect() past the attempt deadline forever.
+        When the deadline passes with the handshake still unfinished, shut
+        the socket down the same way shutdown_active does, so the blocked
+        connect() fails instead of completing on a dead attempt.
+        """
+
+        wait = self.state.deadline - time.monotonic()
+        if wait <= 0 or established.wait(wait):
+            return
+        sock = connection.sock
+        if sock is not None:
+            with contextlib.suppress(Exception):
+                sock.shutdown(socket.SHUT_RDWR)
+        with contextlib.suppress(Exception):
+            connection.close()
+
     def open_upstream(self) -> http.client.HTTPConnection:
         """Return an already connected upstream connection that cannot reopen.
 
@@ -1358,19 +1493,88 @@ class _Relay:
         always owns a real socket, so shutdown_active can actually break it.
         Clearing auto_open makes a later request on a closed connection raise
         instead of silently dialling again and sending the credential.
+
+        The connection is registered before dialling, not after connect()
+        returns: a CONNECT handshake (or a slow direct dial) is exactly the
+        phase shutdown has to be able to interrupt, and an unregistered
+        in-progress connection would leave close() waiting on the handler
+        thread until the peer gave up. The attempt deadline is enforced over
+        the whole establishment by _break_connect_at_deadline, because the
+        socket timeout alone bounds only individual reads.
         """
 
-        timeout = max(1.0, min(30.0, self.state.remaining))
-        if self.target.tls:
-            context = ssl.create_default_context()
-            connection: http.client.HTTPConnection = http.client.HTTPSConnection(
-                self.target.host, self.target.port, timeout=timeout, context=context
-            )
+        remaining = self.state.remaining
+        if remaining <= 0:
+            raise TransportError(DEADLINE_DETAIL, code=STATUS_DEADLINE_EXCEEDED)
+        timeout = min(30.0, remaining)
+        proxy = self.proxy
+        if proxy is None:
+            if self.target.tls:
+                context = ssl.create_default_context()
+                connection: http.client.HTTPConnection = http.client.HTTPSConnection(
+                    self.target.host, self.target.port, timeout=timeout, context=context
+                )
+            else:
+                connection = http.client.HTTPConnection(
+                    self.target.host, self.target.port, timeout=timeout
+                )
         else:
-            connection = http.client.HTTPConnection(
-                self.target.host, self.target.port, timeout=timeout
+            # The proxy is dialled instead of the target, and the tunnel target is
+            # always this relay's fixed UpstreamTarget: the proxy settings carry
+            # no destination, so this branch cannot become a way to reach anywhere
+            # else. set_tunnel lets http.client own the CONNECT exchange, so a
+            # byte that arrives with the CONNECT response is handed to the TLS
+            # layer instead of being dropped. The proxy authorization is sent only
+            # on the CONNECT, by the parent, and never reaches the upstream.
+            tunnel_headers: dict[str, str] = {}
+            if proxy.authorization is not None:
+                tunnel_headers["Proxy-Authorization"] = proxy.authorization.reveal()
+            if self.target.tls:
+                connection = http.client.HTTPSConnection(
+                    proxy.host,
+                    proxy.port,
+                    timeout=timeout,
+                    context=ssl.create_default_context(),
+                )
+            else:
+                connection = http.client.HTTPConnection(
+                    proxy.host, proxy.port, timeout=timeout
+                )
+            connection.set_tunnel(
+                self.target.host, self.target.port, headers=tunnel_headers
             )
-        connection.connect()
+        self.track_upstream(connection)
+        established = threading.Event()
+        breaker = threading.Thread(
+            target=self._break_connect_at_deadline,
+            args=(connection, established),
+            name="opencode-go-relay-connect-deadline",
+            daemon=True,
+        )
+        breaker.start()
+        try:
+            connection.connect()
+        except BaseException:
+            self.forget_upstream(connection)
+            with contextlib.suppress(Exception):
+                connection.close()
+            raise
+        finally:
+            established.set()
+        with self._active_lock:
+            terminating = self._terminating
+        if terminating or self.state.remaining <= 0:
+            # Termination latched (or the deadline passed) while the handshake
+            # was in flight, possibly after shutdown_active had already copied
+            # its set: this connection must not go on to carry the credential.
+            self.forget_upstream(connection)
+            with contextlib.suppress(Exception):
+                connection.close()
+            raise TransportError(
+                "the attempt stopped before this upstream request was sent",
+                code=self.state.status if self.state.status in TERMINAL_STATUSES
+                else STATUS_CANCELLED,
+            )
         connection.auto_open = 0
         return connection
 
@@ -1415,6 +1619,16 @@ class InferenceTransport:
     @property
     def upstream_url(self) -> str:
         return self._relay.target.url
+
+    @property
+    def proxy(self) -> ProxySettings | None:
+        """Report the resolved proxy route, never its userinfo.
+
+        The settings object redacts its authorization, so naming the route a
+        report reader needs (host and port) cannot disclose the credential.
+        """
+
+        return self._relay.proxy
 
     def endpoint(self) -> dict[str, Any]:
         """Describe the socket the child may use. It carries no secret."""
@@ -1545,6 +1759,7 @@ def create_transport(
     session_id: str | None = None,
     limits: TransportLimits | None = None,
     target: UpstreamTarget | None = None,
+    proxy: Any = _PROXY_UNSET,
 ) -> InferenceTransport:
     """Start one relay and return its handle. The caller owns close."""
 
@@ -1563,6 +1778,20 @@ def create_transport(
     resolved_target = target if target is not None else UpstreamTarget()
     if not isinstance(resolved_target, UpstreamTarget):
         raise TransportError("target must be an UpstreamTarget value")
+    # The target is settled before the proxy, because the environment's proxy
+    # applies only to the fixed production target. A loopback test target is
+    # dialled directly and the environment value is not even parsed, so a
+    # broken environment cannot reach into a test, and a test can only use a
+    # proxy it names explicitly. Nothing a child sends can select this value:
+    # it comes from the parent process alone.
+    if proxy is _PROXY_UNSET:
+        resolved_proxy = (
+            _proxy_settings_from_environment() if resolved_target.is_default else None
+        )
+    elif proxy is None or isinstance(proxy, ProxySettings):
+        resolved_proxy = proxy
+    else:
+        raise TransportError("proxy must be a ProxySettings value")
     path = validate_socket_path(socket_path)
     credential = credential_source.load()
     relay = _Relay(
@@ -1575,6 +1804,7 @@ def create_transport(
         authorize=authorize,
         limits=resolved_limits,
         target=resolved_target,
+        proxy=resolved_proxy,
     )
     previous_umask = os.umask(0o077)
     try:

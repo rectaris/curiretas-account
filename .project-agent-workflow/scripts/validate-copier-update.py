@@ -808,6 +808,79 @@ def inspect_project_owned_content(repository: Path) -> None:
         )
 
 
+def is_update_generated_noise(path: str) -> bool:
+    """Whether an ignored path is update-time noise Copier never ships.
+
+    copier.yml excludes ``__pycache__`` and ``*.pyc`` from delivery, but
+    running an update can still generate them under managed directories,
+    where a destination's ignore rules hide them. They are not managed
+    files that failed to arrive, so the ignored-managed inspection
+    below skips them (the same boundary as copier.yml's ``_exclude``).
+    """
+
+    return "__pycache__" in path.split("/") or path.endswith(".pyc")
+
+
+def inspect_ignored_managed_files(repository: Path) -> None:
+    """Reject managed files that ignore rules keep out of the commit.
+
+    A Copier update renders managed files onto disk even when the
+    destination's own ignore rules (for example a project-owned
+    ``.gitignore``) match them. Such a file never appears in
+    ``git status``, is not staged by ``git add -A``, and silently
+    misses the update commit, while the untracked scan in
+    ``inspect_project_owned_content`` cannot see it because it lists
+    untracked files with ``--exclude-standard``. Compare the ignored,
+    untracked files on disk against the updated ownership inventory
+    and reject any that are Copier-managed, naming the ignore rule
+    that caught each one so the destination can fix its own rules.
+    Project-owned (seeded) paths are out of scope: after seeding they
+    are the project's to keep or drop.
+    """
+
+    ignored_output = require_git_success(
+        repository,
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "-z",
+        "--",
+    ).stdout
+    ignored_paths = sorted(
+        {
+            raw_path.decode("utf-8", errors="surrogateescape")
+            for raw_path in ignored_output.split(b"\0")
+            if raw_path
+        }
+    )
+    if not ignored_paths:
+        return
+    current_inventory = load_current_ownership_inventory(repository)
+    managed = [
+        path
+        for path in ignored_paths
+        if not is_update_generated_noise(path)
+        and matches_any(path, current_inventory["copier_managed"])
+    ]
+    if not managed:
+        return
+    findings: list[str] = []
+    for path in managed:
+        check = run_git(repository, "check-ignore", "-v", "--", path)
+        source = check.stdout.decode("utf-8", errors="replace").strip()
+        findings.append(f"{path} (ignore rule: {source})" if source else path)
+    raise UpdateValidationError(
+        "Copier update rendered Copier-managed files that the "
+        "destination's ignore rules keep out of Git, so they cannot be "
+        "committed: "
+        + "; ".join(findings)
+        + ". Fix the ignore rule in the project-owned file that "
+        "defines it, or track each file explicitly with "
+        "`git add -f -- <path>`, then rerun this validation."
+    )
+
+
 def contains_complete_conflict(path: Path) -> bool:
     state = 0
     try:
@@ -993,6 +1066,7 @@ def validate(destination: Path, *, initial_copy: bool = False) -> bool:
         raise UpdateValidationError(f"destination is not a directory: {repository}")
     if inspect_git(repository, initial_copy=initial_copy):
         inspect_project_owned_content(repository)
+        inspect_ignored_managed_files(repository)
     inspect_filesystem(repository)
     inspect_external_access_profile(repository)
     return needs_japanese_routing_guidance(repository)
