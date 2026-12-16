@@ -1,7 +1,7 @@
 # temp_project v1.8.0 の取り込み（テンプレート統一の段階2）
 
 - Issue: [#5](https://github.com/rectaris/curiretas-account/issues/5)
-- プルリクエスト: 作成後に記入
+- プルリクエスト: [#10](https://github.com/rectaris/curiretas-account/pull/10)
 - 完了日: 2026-12-17
 - 結果: 完了
 - 記録の種別: 通常
@@ -40,7 +40,7 @@
   - `npm run verify` は合格した（テスト43件全て合格）。
   - 棚卸しの再実行では、層A（v1.8.0）で一致169件、内容差異0件、不在（条件付き未出荷）1件（`.github/workflows/codex-ci-autofix.yml`、`ci_autofix_mode: disabled` によるもので直す対象ではない）だった。
 - 確認した版: 取り込み前の account main `1e63f8c554b9`、テンプレート v1.8.0（タグ対象 `c0c64ad995bf7aa92e480277eab6421177edd65c`）。
-- CI: プルリクエストの CI で確認する（作成後にリンクを記入）。
+- CI: [プルリクエスト #10](https://github.com/rectaris/curiretas-account/pull/10) の CI で確認する（ローカル検証は上記のとおり合格済み。CI の結果はプルリクエスト上で確認する）。
 - 行っていない検証と、その理由:
   - `generate-work-log-index.py --check` は実行したが不合格だった。
     理由は既存の索引行（Issue #4 の記録）のリンク表記が生成結果と違うためで、取り込み前から存在する差異である。
