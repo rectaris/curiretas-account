@@ -33,7 +33,7 @@ This workflow is generated for `Curiretas Account`.
 
 ## Completion
 
-- Complete active work by writing its completion record under `docs/work-log/` and adding its row to `docs/work-log/index.md`, following `.project-agent-workflow/docs/agent/SPEC_WORK_LOG.md`. Work that still runs under a pre-migration plan completes through the plan lifecycle scripts and archives to `docs/plan/checked/`.
+- Complete active work by writing its completion record under `docs/work-log/`, following `.project-agent-workflow/docs/agent/SPEC_WORK_LOG.md`. Do not add or edit rows in `docs/work-log/index.md` in a normal pull request: the index is generated from the completion records. Work that still runs under a pre-migration plan completes through the plan lifecycle scripts and archives to `docs/plan/checked/`.
 - Record validation, unresolved risks, and deferred work in the completion record (or in the checked record, for pre-migration plan work).
 - Do not use deferred-completion fields for finished work.
 - If raw logs support the completion record, reference the run id and manifest path instead of copying raw log content into the completion record.
