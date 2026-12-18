@@ -1,7 +1,7 @@
 # temp_project v1.9.0 の取り込み（テンプレート統一の段階3）
 
 - Issue: [#5](https://github.com/rectaris/curiretas-account/issues/5)
-- プルリクエスト: （作成後に追記する）
+- プルリクエスト: [#11](https://github.com/rectaris/curiretas-account/pull/11)
 - 完了日: 2026-12-18
 - 結果: 完了
 - 記録の種別: 通常
