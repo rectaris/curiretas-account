@@ -173,6 +173,22 @@ REPAIR_OPERATIONS = {
     "bind_independent_repair": "independent_repair_deferral",
     "activate_checked_repair": "checked_repair_activation",
 }
+# Issue #125 PR-2 (DESIGN §2.3): the separate repair form is retired.
+# The operation names stay routable so an attempt is refused with the
+# retirement wording (mirroring execution-state-core) instead of
+# falling through to a generic specification error. The record kinds
+# stay in REPAIR_REBIND_KINDS so retained repair records in the rebind
+# baseline remain documentarily verifiable.
+REPAIR_OPERATION_REFUSALS = {
+    "bind_independent_repair": (
+        "separate repair admission is no longer supported; "
+        "the independent repair form is retired"
+    ),
+    "activate_checked_repair": (
+        "separate repair admission is no longer supported; "
+        "the checked repair form is retired"
+    ),
+}
 REPAIR_REBIND_KINDS = frozenset(REPAIR_OPERATIONS.values())
 REBIND_KINDS = {
     "rebind", "activation", "reservation", "lineage_rebind",
@@ -3462,8 +3478,13 @@ def repair_controller(control_worktree: Any = None):
                 except ValueError as exc:
                     raise RestructureError("retained control needs this actor's trusted entrypoint") from exc
                 dependencies = api.necessity_control_paths(actor)
-                unevaluated_helper = next(actor / relative for relative, physical in dependencies
-                                          if physical.name == "repair_validation.py")
+                # Issue #125 PR-2 (DESIGN §2.3): repair_validation.py was
+                # retired into the core, so a post-retirement adopted core
+                # lists no unevaluated helper here; the exemption then
+                # simply has nothing to exempt. A pre-retirement pin still
+                # lists it and keeps the exemption below.
+                unevaluated_helper = next((actor / relative for relative, physical in dependencies
+                                           if physical.name == "repair_validation.py"), None)
                 for dependency_relative, _physical in dependencies:
                     dependency = actor / dependency_relative
                     if dependency in {entrypoint, unevaluated_helper}:
@@ -3519,41 +3540,6 @@ def repair_metadata_content(original: str, predecessor: str, *, checked: bool, r
         predecessors = predecessors[:-1]
     block += ["predecessor_plans:", *("  - " + path for path in [*predecessors, predecessor])]
     return insert_manifest_block(filtered[:offset], "primary_invariant", block) + filtered[offset:]
-
-
-def repair_source_evidence(api: ModuleType, source: dict[str, Any], source_path: Path,
-                           source_digest: str, snapshot: dict[str, Any], repair_path: str) -> dict[str, Any]:
-    helper = api.necessity_repair_validation()
-    classification = helper.classification(api, source)
-    commands, focused, correction = helper.effective(api, source)
-    helper.check_authoritative(api, commands)
-    work = source["current_work"]
-    return {
-        "schema_version": 8, "state": "repair_required", "source_head": source["source_head"],
-        "source_plan_digest": source["plan_digest"], "source_genesis_digest": source["genesis_digest"],
-        "source_event_chain_digest": source["event_chain_digest"],
-        "source_state_file_digest": helper.hash_file(api, source_path),
-        "source_canonical_evidence_digest": source_digest,
-        "source_primary_invariant_digest": source["primary_invariant_digest"],
-        "source_policy_digest": source["execution_policy"]["digest"],
-        "failure_digest": work["failure"]["event_digest"],
-        "failure_target_digest": work["failure"]["target_digest"],
-        "diagnosis_digest": work["diagnosis"]["event_digest"],
-        "review_receipt_digest": work["diagnosis"]["evidence"]["review_receipt_digest"],
-        "classification_digest": classification["event_digest"],
-        "source_candidate_digest": snapshot["candidate_digest"],
-        "source_index_digest": snapshot["index_digest"],
-        "source_custody_digest": snapshot["custody_digest"],
-        "source_snapshot_digest": api.canonical_digest(snapshot),
-        "repair_plan_path": repair_path,
-        "repair_write_scope": classification["evidence"]["repair_write_scope"],
-        "declared_validation": classification["evidence"]["repair_validation"],
-        "effective_validation": commands, "effective_focused_validation": focused,
-        "correction_digest": None if correction is None else correction["digest"],
-        "observation_counts": {key: work[key] for key in sorted(api.NECESSITY_COUNTERS)},
-        "prior_cumulative_known": None if source["prior_execution"] is None else source["prior_execution"]["cumulative_known"],
-        "unknown_historical_consumption": source["execution_policy"]["value"]["unknown_historical_consumption"],
-    }
 
 
 def validate_repair_evidence(value: Any, label: str) -> dict[str, Any]:
@@ -3692,158 +3678,18 @@ def validate_repair_metadata_record(record: dict[str, Any], prior_records: list[
     validate_current_plan_rules(after, label)
 
 
-def repair_operation_spec(spec: dict[str, Any]) -> dict[str, Any]:
-    exact_object(spec, {"schema_version", "operation", "source_head", "repair"}, "repair metadata specification")
-    if spec["operation"] not in REPAIR_OPERATIONS or spec["schema_version"] != 3 or type(spec["schema_version"]) is not int:
-        raise RestructureError("repair metadata requires its schema-3 operation")
-    fields = {"plan_path", "source_execution_state", "source_worktree", "repair_plan_path", "control_worktree"}
-    fields.add("completion_deferred_reason" if spec["operation"] == "bind_independent_repair" else "repair_execution_state")
-    return exact_object(spec["repair"], fields, "repair metadata input")
-
-
 def validate_repair_metadata_spec(spec: dict[str, Any], context: dict[str, Any] | None = None) -> dict[str, Any]:
-    raw = repair_operation_spec(spec)
-    if context is None:
-        with repair_controller(raw["control_worktree"]) as selected:
-            return validate_repair_metadata_spec(spec, selected)
-    if spec["source_head"] != current_head():
-        raise RestructureError("repair metadata source HEAD mismatch")
-    api, guard, locks = context["api"], context["guard"], context["locks"]
-    plan_path = normalized_path(raw["plan_path"], PLAN_PATH_RE, "repair source")
-    repair_path = normalized_path(raw["repair_plan_path"], PLAN_PATH_RE, "repair prerequisite")
-    if plan_path == repair_path:
-        raise RestructureError("independent repair must have its own plan")
-    source_path = api.necessity_private_destination(raw["source_execution_state"], "repair source state")
-    index_path = api.necessity_index(ROOT)
-    for path in (index_path, source_path):
-        lock = locks.enter_context(api.necessity_read_lock(path))
-        fcntl.flock(lock.fileno(), fcntl.LOCK_SH)
-    source, source_digest = api.read_state_with_digest(source_path, require_canonical=True)
-    helper = api.necessity_repair_validation()
-    helper.classification(api, source)
-    current_policy = context["policy"]
-    helper.historical_policy(api, source, current_policy)
-    if source["plan_path"] != plan_path:
-        raise RestructureError("repair source ledger selects another plan")
-    if context["control_root"] != ROOT.resolve() and context["control_root"] != Path(raw["source_worktree"]):
-        raise RestructureError("retained installation control is not the original source checkout")
-    snapshot = api.necessity_independent_snapshot(source, raw["source_worktree"])
-    scoped = api.git_output(Path(raw["source_worktree"]), "diff", "--binary", "--full-index",
-                            source["source_head"], "--", *api.plan_write_scope(source))
-    if api.digest(scoped) != source["current_work"]["failure"]["target_digest"]:
-        raise RestructureError("repair source candidate no longer contains its classified failed target")
-    evidence = repair_source_evidence(api, source, source_path, source_digest, snapshot, repair_path)
-    repository = verify_repository_contracts()
-    live = repository["live_successors"].get(plan_path)
-    if live is None or live["role"] != "successor" or live["lifecycle"] != "active":
-        raise RestructureError("repair metadata requires its live versioned successor")
-    original = read_regular_file(ROOT / plan_path, "repair source plan", max_bytes=MAX_SPEC_BYTES).decode()
-    pointer = api.necessity_pointer(ROOT)
-    checked = spec["operation"] == "activate_checked_repair"
-    accepted = None
-    deferral = pending_repair_record(repository["rebind_records"], plan_path)
-    if not checked:
-        if pointer["state_path"] != str(source_path) or pointer["genesis_digest"] != source["genesis_digest"]:
-            raise RestructureError("repair source is not the current classified execution")
-        repair_text = read_regular_file(ROOT / repair_path, "independent repair plan", max_bytes=MAX_SPEC_BYTES).decode()
-        repair_manifest = parse_manifest(repair_text)
-        if (scalar(repair_manifest, "status") != "deferred"
-                or items(repair_manifest, "write_scope") != evidence["repair_write_scope"]
-                or items(repair_manifest, "validation") != evidence["effective_validation"]
-                or evidence["effective_focused_validation"] is not None
-                and items(repair_manifest, "focused_validation") != evidence["effective_focused_validation"]):
-            raise RestructureError("repair proposal changes its classified scope, validation or non-runnable status")
-        predecessor = repair_path
-    else:
-        if deferral is None or evidence != deferral["repair_evidence"]:
-            raise RestructureError("checked activation lacks the unchanged classified deferral")
-        repair_state_path = api.necessity_private_destination(raw["repair_execution_state"], "accepted repair state")
-        if repair_state_path == source_path:
-            raise RestructureError("accepted repair cannot replace its source state")
-        lock = locks.enter_context(api.necessity_read_lock(repair_state_path))
-        fcntl.flock(lock.fileno(), fcntl.LOCK_SH)
-        repair, repair_digest = api.read_state_with_digest(repair_state_path, require_canonical=True)
-        if (pointer["state_path"] != str(repair_state_path) or pointer["genesis_digest"] != repair["genesis_digest"]
-                or repair["state"] != "accepted" or repair["plan_path"] != repair_path):
-            raise RestructureError("checked activation needs the exact actually accepted independent repair")
-        try:
-            ancestors = [repair, *api.necessity_prior_states(repair)]
-            transition, archive, checked_index = api.necessity_checked_repair(source, ancestors, repair=repair)
-        except api.StateError as exc:
-            raise RestructureError(str(exc)) from exc
-        predecessor = transition["checked_repair"]
-        correction = transition.get("repair_validation_correction")
-        accepted = {
-            "genesis_digest": repair["genesis_digest"], "event_chain_digest": repair["event_chain_digest"],
-            "canonical_evidence_digest": repair_digest, "state_file_digest": helper.hash_file(api, repair_state_path),
-            "source_head": repair["source_head"], "plan_digest": repair["plan_digest"],
-            "accepted_commit": repair["accepted_source_head"], "candidate_digest": repair["accepted_candidate_digest"],
-            "review_receipt_digest": repair["current_work"]["review"]["evidence"]["receipt_digest"],
-            "focused_event_digest": repair["current_work"]["focused"]["event_digest"],
-            "authoritative_event_digest": repair["current_work"]["authoritative"]["event_digest"],
-            "checked_path": predecessor, "checked_digest": api.digest(archive),
-            "checked_index_digest": api.digest(checked_index),
-            "correction_digest": None if correction is None else correction["digest"],
-        }
-        repair_text = api.git_output(ROOT, "show", f"{repair['source_head']}:{repair_path}").decode()
-    updated = repair_metadata_content(original, predecessor, checked=checked,
-                                      reason="" if checked else raw["completion_deferred_reason"])
-    contract_path = live["contract_path"]
-    projection = repository["effective_projections"][plan_path]
-    transaction = canonical_digest({"source_head": spec["source_head"], "specification": spec})
-    record = {
-        "kind": REPAIR_OPERATIONS[spec["operation"]], "transaction_id": transaction,
-        "owning_contract_path": contract_path, "owning_contract_digest": repository["contract_digests"][contract_path],
-        "plan_path": plan_path, "original_content_digest": sha256(original.encode()), "original_content": original,
-        "prior_effective_projection_digest": projection_digest(projection),
-        "updated_content_digest": sha256(updated.encode()), "updated_content": updated,
-        "replacements": [], "promoted_preservation_path": None, "resulting_validation_projection": projection,
-        "metadata_head": spec["source_head"], "repair_evidence": evidence,
-        "repair_plan_digest": sha256(repair_text.encode()),
-        "deferral_record_digest": None if not checked else deferral["record_digest"], "accepted_repair": accepted,
-    }
-    record["record_digest"] = canonical_digest(record)
-    validate_repair_metadata_record(record, repository["rebind_records"], "new repair metadata")
-    active_text, rows, records_by_path = current_active_records()
-    records_by_path[plan_path] = ("in_progress" if checked else "deferred", parse_manifest(updated))
-    validate_active_predecessors(records_by_path)
-    rows = [(plan_id, path, ("in_progress" if checked else "deferred") if path == plan_path else status)
-            for plan_id, path, status in rows]
-    expected_dirty = dirty_product_paths()
-    replanned = REPLANNED_INDEX.read_text(encoding="utf-8") if REPLANNED_INDEX.exists() else "# Replanned Plan Index\n\nid\tpath\tcontract\n"
-
-    def recheck():
-        current_source, digest_now = api.read_state_with_digest(source_path, require_canonical=True)
-        if (digest_now != source_digest or api.necessity_independent_snapshot(current_source, raw["source_worktree"]) != snapshot
-                or repair_source_evidence(api, current_source, source_path, digest_now, snapshot, repair_path) != evidence
-                or api.necessity_pointer(ROOT) != pointer):
-            raise RestructureError("canonical repair source changed before metadata effects")
-        binding = guard.find_binding(ROOT)
-        if binding is None or binding.record != context["record"] or binding.record_path != context["record_path"]:
-            raise RestructureError("repair actor custody changed before metadata effects")
-        published_now = run_git("rev-parse", "--verify", context["record"]["source_ref"] + "^{commit}").decode().strip()
-        if sha256(repair_published_file(published_now, "docs/agent/delegation-policy.json")[1]) != context["policy"]["digest"]:
-            raise RestructureError("published repair policy changed before metadata effects")
-        with chdir(context["control_root"]):
-            selected = api.necessity_policy("docs/agent/delegation-policy.json", api.current_head(context["control_root"]), adopted=True)
-            api.necessity_verify_control(selected)
-        if checked:
-            current_repair, digest_now = api.read_state_with_digest(repair_state_path, require_canonical=True)
-            if digest_now != repair_digest or helper.hash_file(api, repair_state_path) != accepted["state_file_digest"]:
-                raise RestructureError("accepted repair evidence changed before metadata effects")
-
-    return {
-        "operation": "rebind", "transaction_id": transaction, "source_head": spec["source_head"],
-        "active_text": active_text, "active_new": render_active(rows),
-        "replanned_text": replanned, "replanned_new": replanned, "replanned_existed": REPLANNED_INDEX.exists(),
-        "source_files": [], "destinations": [], "updated_files": [(plan_path, original, updated)],
-        "baseline_new": json.dumps({"schema_version": 1, "records": [*repository["rebind_records"], record]},
-                                   ensure_ascii=False, sort_keys=True, indent=2) + "\n",
-        "baseline_original": repository["rebind_baseline_content"],
-        "expected_dirty_product_paths": expected_dirty, "expected_dirty_product_snapshot": dirty_product_snapshot(expected_dirty),
-        "result_path": REBIND_BASELINE_PATH, "rebind_record_digests": [record["record_digest"]],
-        "_repair_recheck": recheck,
-    }
+    # Issue #125 PR-2 (DESIGN §2.3): the separate repair form is
+    # retired, so both repair operations are refused here, before any
+    # controller custody is entered and before any repository effect.
+    # The former live driver (which called the core's retired
+    # necessity_repair_validation / necessity_checked_repair entry
+    # points) is removed; retained repair records stay verifiable
+    # through validate_repair_metadata_record.
+    refusal = REPAIR_OPERATION_REFUSALS.get(spec.get("operation"))
+    if refusal is None:
+        raise RestructureError("repair metadata requires its schema-3 operation")
+    raise RestructureError(refusal)
 
 
 def validate_single_source_spec(spec: dict[str, Any]) -> dict[str, Any]:
@@ -7449,15 +7295,14 @@ def repair_recovery_control(record: dict[str, Any]) -> str | None:
 def execute(spec_path: Path, *, fail_after_writes: int = 0, crash_phase: str | None = None) -> str:
     expected = repair_input_snapshot(spec_path, "restructure specification")
     specification = expected["value"]
-    with ExitStack() as stack:
-        context = None
-        if specification.get("operation") in REPAIR_OPERATIONS:
-            raw = repair_operation_spec(specification)
-            context = stack.enter_context(repair_controller(raw["control_worktree"]))
-        else:
-            require_task_worktree("restructuring this plan")
-        return _execute(spec_path, expected, repair_context=context,
-                        fail_after_writes=fail_after_writes, crash_phase=crash_phase)
+    if specification.get("operation") not in REPAIR_OPERATIONS:
+        require_task_worktree("restructuring this plan")
+    # Repair operations enter no controller custody (DESIGN §2.3):
+    # validate_spec refuses them explicitly before any repository
+    # effect. Every other operation also runs with repair_context=None,
+    # exactly as before.
+    return _execute(spec_path, expected, repair_context=None,
+                    fail_after_writes=fail_after_writes, crash_phase=crash_phase)
 
 
 def recover_transaction(path: Path, journal_identity: str, *, crash_phase: str | None = None) -> str:

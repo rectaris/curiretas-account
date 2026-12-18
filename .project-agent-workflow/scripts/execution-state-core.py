@@ -1552,8 +1552,8 @@ def state_genesis_digest(value: dict[str, Any]) -> str:
     return digest(json.dumps(identity, sort_keys=True, separators=(",", ":")))
 
 
-def require_outside_repository(path: Path, label: str) -> None:
-    root = repository_root()
+def require_outside_repository(path: Path, label: str, *, root: Path | None = None) -> None:
+    root = repository_root() if root is None else root
     absolute = path.absolute()
     try:
         absolute.relative_to(root)
@@ -3241,8 +3241,9 @@ def read_state_with_digest(
     return value, digest(data)
 
 
-def require_predecessor_ancestry(accepted_source_head: str, successor_source_head: str) -> None:
-    root = repository_root()
+def require_predecessor_ancestry(accepted_source_head: str, successor_source_head: str,
+                                 *, root: Path | None = None) -> None:
+    root = repository_root() if root is None else root
     environment = sanitized_git_environment()
     environment.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
                        GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
@@ -3806,11 +3807,12 @@ def reject_unassigned_verification(plan_text: str) -> None:
             raise StateError("unassigned verification cannot authorize execution start")
 
 
-def plan_list_field(state: dict[str, Any], field: str) -> list[str]:
-    plan = repository_root() / state["plan_path"]
+def plan_list_field(state: dict[str, Any], field: str, *, root: Path | None = None) -> list[str]:
+    root = repository_root() if root is None else root
+    plan = root / state["plan_path"]
     if state.get("schema_version") == NECESSITY_SCHEMA_VERSION:
         # Requirements come from the admitted source, not a mutable lifecycle path.
-        lines = git_output(repository_root(), "show", f"{state['source_head']}:{state['plan_path']}").decode().splitlines()
+        lines = git_output(root, "show", f"{state['source_head']}:{state['plan_path']}").decode().splitlines()
     else:
         lines = plan.read_text(encoding="utf-8").splitlines()
     try:
@@ -3831,8 +3833,8 @@ def plan_list_field(state: dict[str, Any], field: str) -> list[str]:
     return paths
 
 
-def plan_write_scope(state: dict[str, Any]) -> list[str]:
-    return plan_list_field(state, "write_scope")
+def plan_write_scope(state: dict[str, Any], *, root: Path | None = None) -> list[str]:
+    return plan_list_field(state, "write_scope", root=root)
 
 
 def resolve_specification_path(root: Path, relative: str, commit: str | None = None) -> str:
@@ -3849,10 +3851,10 @@ def resolve_specification_path(root: Path, relative: str, commit: str | None = N
     return relative
 
 
-def applicable_specification_digests(state: dict[str, Any]) -> list[str]:
-    root = repository_root()
+def applicable_specification_digests(state: dict[str, Any], *, root: Path | None = None) -> list[str]:
+    root = repository_root() if root is None else root
     digests = []
-    for path in plan_list_field(state, "required_specs"):
+    for path in plan_list_field(state, "required_specs", root=root):
         live = root / path
         if live.is_file():
             digests.append(file_digest(live))
@@ -4098,8 +4100,9 @@ def necessity_pointer(root: Path) -> dict[str, Any]:
     return value
 
 
-def necessity_policy(path: str, commit: str | None, *, adopted: bool) -> dict[str, Any]:
-    root = repository_root()
+def necessity_policy(path: str, commit: str | None, *, adopted: bool,
+                     root: Path | None = None) -> dict[str, Any]:
+    root = repository_root() if root is None else root
     relative = Path(path)
     if (relative.is_absolute() or ".." in relative.parts or relative.as_posix() != path
             or path != "docs/agent/delegation-policy.json"):
@@ -4139,8 +4142,8 @@ def necessity_policy(path: str, commit: str | None, *, adopted: bool) -> dict[st
             raise StateError("prospective admission needs the exact published policy commit")
         if git_output(root, "show", f"{commit}:{path}") != raw:
             raise StateError("working policy differs from its published adoption bytes")
-        require_predecessor_ancestry(controller_commit, commit)
-        require_predecessor_ancestry(commit, current_head(root))
+        require_predecessor_ancestry(controller_commit, commit, root=root)
+        require_predecessor_ancestry(commit, current_head(root), root=root)
     return {"path": path, "commit": commit, "digest": digest(raw), "value": value,
             "repository_digest": necessity_common_identity(root)}
 
@@ -4158,10 +4161,6 @@ def necessity_control_paths(root: Path) -> list[tuple[str, Path]]:
         physical / "worktree_guard.py")
     guard_relative = prefix + guard.relative_to(physical).as_posix()
     paths.append((guard_relative, guard))
-    repair = next((candidate for candidate in (physical / "repair_validation.py",
-        physical / "project_workflow/repair_validation.py") if candidate.is_file()),
-        physical / "repair_validation.py")
-    paths.append((prefix + repair.relative_to(physical).as_posix(), repair))
     if managed:
         paths.append((prefix + "agent_log_manifest.py", physical / "agent_log_manifest.py"))
     else:
@@ -4241,10 +4240,115 @@ def necessity_published_module(path: Path, name: str, *, data_root: Path | None 
     return module
 
 
-def necessity_repair_validation() -> ModuleType:
-    physical = next(path for _relative, path in necessity_control_paths(repository_root())
-                    if path.name == "repair_validation.py")
-    return necessity_published_module(physical, "necessity_repair_validation")
+def necessity_validation_commands_module() -> ModuleType:
+    # The authoring parser that admits recorded validation commands. It
+    # was loaded through the retired repair-validation module as
+    # ``parser``; the module key follows the core now that the check
+    # itself lives here (Issue #125).
+    return necessity_published_module(
+        Path(__file__).with_name("plan_validation_commands.py"), "necessity_validation_commands")
+
+
+def check_authoritative(commands: Any) -> None:
+    if (not isinstance(commands, list) or not 1 <= len(commands) <= 32
+            or any(not isinstance(command, str) or not command or len(command.encode()) > 400
+                   for command in commands)
+            or len(set(commands)) != len(commands)):
+        raise StateError("repair validation needs one unique bounded authoritative command list")
+    module = necessity_validation_commands_module()
+    try:
+        module.parse_validation_commands(commands)
+    except module.ValidationCommandError as exc:
+        raise StateError(
+            "repair validation is not admitted by the installed authoring parser; "
+            "diagnostic selectors belong in focused_validation"
+        ) from exc
+
+
+def hash_file(path: Path, *, private: bool = True) -> str:
+    reject_symlink_ancestors(path, include_target=True)
+    fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        before = os.fstat(fd)
+        if (not stat.S_ISREG(before.st_mode) or before.st_uid != os.getuid() or before.st_nlink != 1
+                or private and stat.S_IMODE(before.st_mode) != 0o600):
+            raise StateError("retained correction input is not an owned regular single-link file")
+        result = hashlib.sha256()
+        while block := os.read(fd, 65536):
+            result.update(block)
+        after = os.fstat(fd)
+        if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+            raise StateError("retained correction input changed while observed")
+        current = path.stat(follow_symlinks=False)
+        if (after.st_dev, after.st_ino, after.st_ctime_ns) != (current.st_dev, current.st_ino, current.st_ctime_ns):
+            raise StateError("retained correction input binding changed")
+        return "sha256:" + result.hexdigest()
+    finally:
+        os.close(fd)
+
+
+def published_policy(old: Any, current: dict[str, Any], *, root: Path | None = None) -> None:
+    root = repository_root() if root is None else root
+    cloud_exact(old, set(current), "retained published policy")
+    if (old["repository_digest"] != current["repository_digest"] or old["path"] != current["path"]
+            or not isinstance(old["commit"], str) or not re.fullmatch(r"[0-9a-f]{40}", old["commit"])):
+        raise StateError("retained policy has another repository, path or invalid publication")
+    raw = git_output(root, "show", f"{old['commit']}:{old['path']}")
+    if len(raw) > MAX_BYTES or digest(raw) != old["digest"] or cloud_json(raw) != old["value"]:
+        raise StateError("retained policy differs from its exact published original")
+    cloud_exact(old["value"], set(current["value"]), "retained owner policy")
+    old_value, current_value = dict(old["value"]), dict(current["value"])
+    old_control = old_value.pop("controller_adoption_commit")
+    current_control = current_value.pop("controller_adoption_commit")
+    if (not isinstance(old_control, str) or not re.fullmatch(r"[0-9a-f]{40}", old_control)
+            or necessity_bytes(old_value) != necessity_bytes(current_value)):
+        raise StateError("corrected repair cannot change owner policy, safety or historical obligations")
+    require_predecessor_ancestry(old_control, old["commit"], root=root)
+    require_predecessor_ancestry(old["commit"], current_head(root), root=root)
+    require_predecessor_ancestry(old_control, current_control, root=root)
+
+
+def historical_policy(state: dict[str, Any], current: dict[str, Any],
+                        *, root: Path | None = None) -> None:
+    root = repository_root() if root is None else root
+    published_policy(state["execution_policy"], current, root=root)
+    require_predecessor_ancestry(state["execution_policy"]["commit"], state["source_head"], root=root)
+    require_predecessor_ancestry(state["source_head"], current_head(root), root=root)
+
+
+def maintenance_failure_identity(source: dict[str, Any]) -> dict[str, str]:
+    work = source["current_work"]
+    return {"source_genesis_digest": source["genesis_digest"],
+            "failure_digest": work["failure"]["event_digest"],
+            "classification_digest": work["classification"]["event_digest"]}
+
+
+def maintenance_source_path(state: dict[str, Any]) -> Path:
+    journal = Path(state["journal"]["path"])
+    if not journal.name.endswith(".events.jsonl"):
+        raise StateError("retained journal has no canonical source-state location")
+    source = journal.with_name(journal.name.removesuffix(".events.jsonl"))
+    return necessity_private_destination(str(source), "retained repair source")
+
+
+def maintenance_claim_path(source: dict[str, Any]) -> Path:
+    # The key excludes run/directory/product/control choices: none may reset an
+    # occupied effect for this exact stopped failure.
+    identity = maintenance_failure_identity(source)
+    return maintenance_source_path(source).parent / ("maintenance-native-" + canonical_digest(identity)[7:] + ".json")
+
+
+def maintenance_pending(source: dict[str, Any]) -> bool:
+    # The read-only admission gate kept from the retired maintenance
+    # machinery: while a stopped failure's native effect is claimed, no
+    # other admission may proceed past it. Nothing here creates a claim
+    # or settles one (Issue #125, DESIGN-removal section 2.1 item 4).
+    work = source["current_work"]
+    if not work["failure"] or not work["classification"]:
+        return False
+    claim = maintenance_claim_path(source)
+    return claim.exists() or claim.is_symlink()
 
 
 def necessity_reconstruction_module(*, data_root: Path | None = None):
@@ -4301,10 +4405,10 @@ def necessity_task_plan_identity(plan: str, record: dict[str, Any], guard: Modul
 
 
 def necessity_task_binding(plan: str, action: str, *, retained_lifecycle: str | None = None,
-                           data_root: Path | None = None) -> Any:
+                           data_root: Path | None = None, root: Path | None = None) -> Any:
     if retained_lifecycle not in {None, "checked", "replanned"}:
         raise StateError("unsupported retained task lifecycle")
-    root = data_root if data_root is not None else repository_root()
+    root = data_root if data_root is not None else (repository_root() if root is None else root)
     parallel = necessity_published_module(Path(__file__).resolve().with_name("parallel-plan-state.py"),
                                           "necessity_serial_group_authority")
     try:
@@ -4312,7 +4416,7 @@ def necessity_task_binding(plan: str, action: str, *, retained_lifecycle: str | 
             raise StateError("prospective serial execution cannot own an enrolled parallel member")
     except parallel.GroupError as exc:
         raise StateError(str(exc)) from exc
-    guard_path = next(physical for _relative, physical in necessity_control_paths(repository_root())
+    guard_path = next(physical for _relative, physical in necessity_control_paths(root)
                       if physical.name == "worktree_guard.py"
                       and physical.parent in {Path(__file__).resolve().parent,
                                               Path(__file__).resolve().parent / "project_workflow"})
@@ -4334,8 +4438,9 @@ def necessity_active_rows(text: str) -> list[list[str]]:
         raise StateError(str(exc)) from exc
 
 
-def necessity_lifecycle_paths(state: dict[str, Any], plan: Path) -> set[str]:
-    root = repository_root()
+def necessity_lifecycle_paths(state: dict[str, Any], plan: Path,
+                              *, root: Path | None = None) -> set[str]:
+    root = repository_root() if root is None else root
     index = "docs/plan/plan.md"
     before = necessity_active_rows(git_output(root, "show", f"{state['source_head']}:{index}").decode())
     reject_symlink_ancestors(root / index, include_target=True)
@@ -4402,25 +4507,129 @@ def _adopted_routing_relative(root: Path, control: str, fallback: str) -> str:
     return fallback
 
 
-def necessity_verify_control(policy: dict[str, Any]) -> None:
-    root = repository_root()
+def _control_tree_entries(root: Path, control: str,
+                          relatives: list[str]) -> dict[str, tuple[bytes, bytes, bytes, bytes]]:
+    """Read every control entry from the adopted commit with one ls-tree.
+
+    Keys are the requested relative paths; values keep the split shape of a
+    single-path ls-tree line (mode, type, object id, path).  Any output that
+    cannot be parsed exactly yields no entries, so the caller falls back to
+    the per-path queries and their original failure behaviour.
+    """
+    try:
+        raw = git_output(root, "ls-tree", "-z", control, "--", *relatives)
+    except StateError:
+        return {}
+    entries: dict[str, tuple[bytes, bytes, bytes, bytes]] = {}
+    for record in raw.split(b"\0"):
+        if not record:
+            continue
+        metadata, separator, path = record.partition(b"\t")
+        fields = metadata.split()
+        if not separator or len(fields) != 3:
+            return {}
+        if re.fullmatch(rb"[0-9a-f]{40}([0-9a-f]{24})?", fields[2]) is None:
+            return {}
+        entries[os.fsdecode(path)] = (fields[0], fields[1], fields[2], path)
+    return entries
+
+
+def _control_blob_contents(root: Path, requests: dict[str, bytes]) -> dict[str, bytes]:
+    """Fetch committed control blobs with one cat-file --batch process.
+
+    ``requests`` maps a relative path to the object id already fixed by
+    ls-tree, so the batch is only ever asked for exact objects.  A response
+    is accepted only when it names the requested object as a blob and its
+    bytes arrive intact within the per-file bound; anything else stops the
+    batch and leaves that path (and every later one) to the caller's
+    per-path fallback, which reproduces the original failure behaviour.
+    At most one blob is held at a time.
+    """
+    if not requests:
+        return {}
+    environment = sanitized_git_environment()
+    environment.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
+                       GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
+    try:
+        process = subprocess.Popen(
+            ["git", "-c", "core.fsmonitor=false", "cat-file", "--batch"],
+            cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, env=environment)
+    except OSError:
+        return {}
+    contents: dict[str, bytes] = {}
+    stream = process.stdout
+    drained = False
+    try:
+        for relative, oid in requests.items():
+            try:
+                process.stdin.write(oid + b"\n")
+                process.stdin.flush()
+                fields = stream.readline().split()
+                if len(fields) != 3 or fields[0] != oid or fields[1] != b"blob":
+                    break
+                size = int(fields[2])
+                if size < 0 or size > CANDIDATE_MANIFEST_MAX_BYTES + 1:
+                    break
+                data = stream.read(size)
+                terminator = stream.read(1)
+            except (OSError, ValueError):
+                break
+            if len(data) != size or terminator != b"\n":
+                break
+            contents[relative] = data
+        else:
+            drained = True
+    finally:
+        try:
+            process.stdin.close()
+        except OSError:
+            pass
+        if not drained:
+            # The batch stopped early, so unread response bytes may still
+            # be in flight; the process could be blocked writing them.
+            # End it instead of waiting for output nobody will read.
+            process.kill()
+        process.wait()
+    return contents
+
+
+def necessity_verify_control(policy: dict[str, Any], *, root: Path | None = None) -> None:
+    root = repository_root() if root is None else root
     control = policy["value"]["controller_adoption_commit"]
+    resolved: list[tuple[str, Path]] = []
     for relative, physical in necessity_control_paths(root):
         if relative.endswith("docs/agent/spec-index.yaml"):
             relative = _adopted_routing_relative(root, control, relative)
-        expected = git_output(root, "show", f"{control}:{relative}")
+        resolved.append((relative, physical))
+    entries = _control_tree_entries(
+        root, control, [relative for relative, _ in resolved])
+    requests = {relative: entries[relative][2]
+                for relative, _ in resolved
+                if relative in entries
+                and entries[relative][1] == b"blob"
+                and entries[relative][0] in {b"100644", b"100755"}}
+    contents = _control_blob_contents(root, requests)
+    for relative, physical in resolved:
+        entry = entries.get(relative)
+        if entry is not None and relative in contents:
+            expected = contents[relative]
+        else:
+            expected = git_output(root, "show", f"{control}:{relative}")
+            entry = None
         for file in (root / relative, physical):
             reject_symlink_ancestors(file, include_target=True)
             mode, raw = open_read(file, CANDIDATE_MANIFEST_MAX_BYTES)
-            entry = git_output(root, "ls-tree", control, "--", relative).split()
+            if entry is None:
+                entry = git_output(root, "ls-tree", control, "--", relative).split()
             if len(entry) < 4 or entry[1] != b"blob" or entry[0] not in {b"100644", b"100755"}:
                 raise StateError("prospective control is not a regular committed file")
             if raw != expected or bool(mode & 0o111) != (entry[0] == b"100755"):
                 raise StateError("prospective control dependency changed: " + relative)
 
 
-def necessity_manifest_checker() -> ModuleType:
-    root = repository_root()
+def necessity_manifest_checker(*, root: Path | None = None) -> ModuleType:
+    root = repository_root() if root is None else root
     managed = next((physical for relative, physical in necessity_control_paths(root)
                     if relative.endswith(".project-agent-workflow/scripts/check-agent-log-manifest.py")),
                    Path(__file__).with_name("check-agent-log-manifest.py"))
@@ -4449,25 +4658,26 @@ def necessity_retained_binding(checker: ModuleType, checkout: Path, plan_path: s
 
 
 def necessity_context(state: dict[str, Any], *, target: bool = False, historical: bool = False,
-                      runnable: bool = False, stopped_read: bool = False) -> str:
-    root = repository_root()
+                      runnable: bool = False, stopped_read: bool = False,
+                      root: Path | None = None) -> str:
+    root = repository_root() if root is None else root
     policy = state["execution_policy"]
     if policy["repository_digest"] != necessity_common_identity(root):
         raise StateError("prospective execution belongs to another repository")
-    current_policy = necessity_policy(policy["path"], current_head(root), adopted=True)
+    current_policy = necessity_policy(policy["path"], current_head(root), adopted=True, root=root)
     changed_policy = ({key: value for key, value in current_policy.items() if key != "commit"}
                       != {key: value for key, value in policy.items() if key != "commit"})
-    necessity_verify_control(current_policy)
+    necessity_verify_control(current_policy, root=root)
     if changed_policy:
         accepted_history_read = (historical and state["state"] == "accepted"
                                  and not (target or runnable or stopped_read))
         if not accepted_history_read and (
                 not stopped_read or runnable or state["state"] != "repair_required"):
             raise StateError("adopted execution policy changed")
-        necessity_repair_validation().historical_policy(sys.modules[__name__], state, current_policy)
-    elif necessity_policy(policy["path"], policy["commit"], adopted=True) != policy:
+        historical_policy(state, current_policy, root=root)
+    elif necessity_policy(policy["path"], policy["commit"], adopted=True, root=root) != policy:
         raise StateError("retained published execution policy changed")
-    require_predecessor_ancestry(state["source_head"], current_head(root))
+    require_predecessor_ancestry(state["source_head"], current_head(root), root=root)
     plan = root / state["plan_path"]
     reject_symlink_ancestors(plan, include_target=True)
     if runnable:
@@ -4488,15 +4698,11 @@ def necessity_context(state: dict[str, Any], *, target: bool = False, historical
     latest_review = state["current_work"]["review"]
     if latest_review:
         validate_reviewer_registry_reference(latest_review["evidence"]["registry_reference"], registry, exact=False)
-    for _previous in necessity_prior_states(state, registry=registry):
+    for _previous in necessity_prior_states(state, registry=registry, root=root):
         pass
-    if stopped_read and state["state"] == "repair_required":
-        repair = necessity_repair_validation()
-        if changed_policy or repair.read_correction(sys.modules[__name__], state) is not None:
-            return repair.stopped_context(sys.modules[__name__], state, target=target)
     if not plan.is_file():
         if state["state"] == "replan_required":
-            necessity_replan_transition(state)
+            necessity_replan_transition(state, root=root)
             if target:
                 raise StateError("reconstructed source is retained history, not a live product target")
             return ""
@@ -4519,22 +4725,22 @@ def necessity_context(state: dict[str, Any], *, target: bool = False, historical
     except module.RestructureError as exc:
         raise StateError(str(exc)) from exc
     if historical:
-        rows = necessity_active_rows(necessity_published("docs/plan/plan.md").decode())
+        rows = necessity_active_rows(necessity_published("docs/plan/plan.md", root=root).decode())
         own = [row for row in rows if row[1] == state["plan_path"]]
         status = module.scalar(current_manifest, "status")
         if (plan == root / state["plan_path"] and (len(own) != 1 or own[0][2] != status)
                 or plan != root / state["plan_path"] and (own or status != "checked")):
             raise StateError("retained execution lifecycle is contradictory")
         if plan != root / state["plan_path"]:
-            necessity_retained_binding(necessity_manifest_checker(), root, state["plan_path"],
+            necessity_retained_binding(necessity_manifest_checker(root=root), root, state["plan_path"],
                 {"path": plan.relative_to(root).as_posix(), "digest": digest(plan.read_bytes())})
         lifecycle = set()
     else:
-        lifecycle = necessity_lifecycle_paths(state, plan)
+        lifecycle = necessity_lifecycle_paths(state, plan, root=root)
     if not target:
         return ""
     changed = git_output(root, "diff", "--name-only", "-z", state["source_head"], "--").decode().split("\0")
-    allowed = plan_write_scope(state)
+    allowed = plan_write_scope(state, root=root)
     if any(path and path not in allowed and path not in lifecycle for path in changed):
         raise StateError("prospective target changes a path outside exact write_scope")
     untracked = git_output(root, "ls-files", "--others", "--exclude-standard", "-z").decode().split("\0")
@@ -4550,16 +4756,18 @@ def necessity_initial_work() -> dict[str, Any]:
     return {key: 0 if key in NECESSITY_COUNTERS else None for key in NECESSITY_WORK_KEYS}
 
 
-def necessity_accepted_history(state: dict[str, Any]) -> None:
+def necessity_accepted_history(state: dict[str, Any], *, root: Path | None = None) -> None:
     if state["state"] != "accepted":
         raise StateError("dependent admission requires accepted retained history")
-    require_predecessor_ancestry(state["accepted_source_head"], current_head(repository_root()))
-    necessity_context(state, historical=True)
+    root = repository_root() if root is None else root
+    require_predecessor_ancestry(state["accepted_source_head"], current_head(root), root=root)
+    necessity_context(state, historical=True, root=root)
     review = state["current_work"]["review"]
     if not review:
         raise StateError("accepted retained history lacks its maintained review evidence")
     evidence = review["evidence"]
-    necessity_resolve_manifest(evidence["manifest_reference"], evidence["manifest_digest"], state)
+    necessity_resolve_manifest(evidence["manifest_reference"], evidence["manifest_digest"], state,
+                               root=root)
 
 
 def validate_retirement_reference(value: Any) -> dict[str, Any]:
@@ -4643,99 +4851,6 @@ def necessity_projection(value: Any) -> dict[str, Any]:
     return value
 
 
-def necessity_inherited_correspondence_digest(state: dict[str, Any]) -> str | None:
-    """The correspondence digest a fresh execution inherited, if it carried one.
-
-    The binding enters through an accepted-maintenance genesis or is
-    propagated unchanged through a retirement successor's genesis; both
-    shapes resolve to the same digest so the once-per-correspondence rule
-    cannot be bypassed by retiring a successor.
-    """
-    link = state.get("prior_execution")
-    transition = link.get("transition") if isinstance(link, dict) else None
-    if not isinstance(transition, dict):
-        return None
-    if transition.get("kind") == "accepted_maintenance_resume":
-        return canonical_digest(transition["correspondence"])
-    if transition.get("kind") == RETIREMENT_TRANSITION_KIND:
-        value = transition.get("correspondence_digest")
-        if value is not None:
-            require_digest(value, "inherited correspondence")
-        return value
-    return None
-
-
-def necessity_retirement_eligibility(state: dict[str, Any]) -> dict[str, int]:
-    """Recompute the admitted unstarted shape from the folded ledger itself.
-
-    Eligibility is enumerated, never a denylist: the ledger must be active,
-    no writable attempt may ever have started, and every product-bearing
-    current-work slot and counter must be empty. Only the route slot may be
-    occupied, because a review-route check records route evidence only.
-    """
-    work = state["current_work"]
-    occupied = [key for key in NECESSITY_WORK_KEYS
-                if key not in NECESSITY_COUNTERS and key != "route" and work[key] is not None]
-    counters = {key: work[key] for key in NECESSITY_COUNTERS}
-    if (state["state"] != "active" or occupied or any(counters.values())
-            or state["writable_attempt_starts"] != 0 or state["open_attempt_id"]
-            or state["focused_validation_events"] != 0
-            or state["authoritative_validation_events"] != 0
-            or state["candidate_generations"] != 0 or state["correction_rounds"] != 0
-            or state["parent_direct_remediation_rounds"] != 0
-            or state["accepted_candidate_digest"] or state["successor_claim_digest"]):
-        raise StateError("retirement requires an unstarted fresh execution with no product record")
-    return counters
-
-
-def necessity_fold_retirement(state: dict[str, Any], event: dict[str, Any]) -> None:
-    evidence = event["evidence"]
-    validate_retirement_reference({"event_digest": event["event_digest"],
-        "target_digest": event["target_digest"], "sequence": event["sequence"],
-        "evidence": evidence})
-    prior = state["prior_execution"]
-    if not prior or not isinstance(prior.get("transition"), dict):
-        raise StateError("retirement requires a fresh execution whose genesis carries a transition")
-    counters = necessity_retirement_eligibility(state)
-    eligibility = evidence["eligibility"]
-    kind_counts = eligibility["event_kind_counts"]
-    if (eligibility["rules"] != RETIREMENT_RULES_ID or eligibility["counters"] != counters
-            or eligibility["current_work_digest"] != canonical_digest(state["current_work"])
-            or eligibility["writable_attempt_starts"] != state["writable_attempt_starts"]
-            or not isinstance(kind_counts, dict)
-            or any(kind not in RETIREMENT_BENIGN_EVENT_KINDS or type(count) is not int or count < 0
-                   for kind, count in kind_counts.items())
-            or sum(kind_counts.values()) != event["sequence"] - 1
-            or kind_counts.get("review_route_checked", 0) > 1
-            or (kind_counts.get("review_route_checked", 0) == 1)
-                != (state["current_work"]["route"] is not None)):
-        raise StateError("retirement eligibility evidence differs from the folded ledger")
-    if (evidence["retired_genesis_digest"] != state["genesis_digest"]
-            or evidence["retired_event_chain_digest"] != event["previous_event_digest"]):
-        raise StateError("retirement does not bind the exact retired genesis and event-chain leaf")
-    transition = prior["transition"]
-    expected_correspondence = necessity_inherited_correspondence_digest(state)
-    predecessor = evidence["predecessor"]
-    if (predecessor["genesis_digest"] != prior["genesis_digest"]
-            or predecessor["transition_kind"] != transition.get("kind")
-            or predecessor["correspondence_digest"] != expected_correspondence):
-        raise StateError("retirement predecessor binding differs from the retired genesis")
-    if evidence["recorded_pin"] != state["execution_policy"]["value"]["controller_adoption_commit"]:
-        raise StateError("retirement recorded pin differs from the retired execution policy")
-    lifecycle = evidence["lifecycle_path"]
-    recorded = state.get("candidate_lifecycle_path")
-    if lifecycle["state"] == "verified":
-        if recorded is not None and lifecycle["path"] != recorded:
-            raise StateError("retirement lifecycle path differs from the recorded path")
-        if lifecycle_identity_digest(state["run_id"], Path(lifecycle["path"])) \
-                != state["candidate_lifecycle_identity_digest"]:
-            raise StateError(
-                "retirement lifecycle path does not verify against the bound lifecycle identity")
-    elif recorded is not None:
-        raise StateError("retirement cannot claim an unknown lifecycle path for a recorded admission")
-    state["retirement"] = {"event_digest": event["event_digest"],
-        "target_digest": event["target_digest"], "sequence": event["sequence"],
-        "evidence": evidence}
 
 
 def necessity_fold(state: dict[str, Any], event: dict[str, Any]) -> None:
@@ -4990,9 +5105,11 @@ def necessity_fold(state: dict[str, Any], event: dict[str, Any]) -> None:
         state["accepted_closing_event_digest"] = event["event_digest"]
         state["accepted_source_head"] = evidence["accepted_source_head"]
     elif kind == RETIREMENT_EVENT_KIND:
-        if target_digest:
-            raise StateError("retirement is a non-product record and binds no product target")
-        necessity_fold_retirement(state, event)
+        # The unstarted-fresh retirement record retired with the plan
+        # machinery (Issue #125): the event form stays recognized so a
+        # retained journal carrying it is refused explicitly here,
+        # never folded silently.
+        raise StateError("execution retirement is no longer admitted; the retirement record form is retired")
     elif evidence != {}:
         raise StateError("elapsed observation cannot carry unrelated authority")
     state["correction_rounds"] = work["corrections_started"]
@@ -5089,7 +5206,8 @@ def necessity_publish(path: Path, state: dict[str, Any]) -> None:
     atomic_write_private_bytes(path, raw, create_new=False)
 
 
-def necessity_append(path: Path, state: dict[str, Any], event: dict[str, Any]) -> None:
+def necessity_append(path: Path, state: dict[str, Any], event: dict[str, Any],
+                     *, root: Path | None = None) -> None:
     raw = necessity_bytes(event)
     if len(raw) > NECESSITY_EVENT_MAX_BYTES:
         raise StateError("prospective individual event exceeds its bound")
@@ -5105,7 +5223,7 @@ def necessity_append(path: Path, state: dict[str, Any], event: dict[str, Any]) -
     retained_lifecycle = ("replanned" if state["state"] == "replan_required"
                           and event["event_type"] == "authority_revalidated" else None)
     necessity_task_binding(state["plan_path"], "appending prospective execution evidence",
-                           retained_lifecycle=retained_lifecycle)
+                           retained_lifecycle=retained_lifecycle, root=root)
     atomic_write_private_bytes(index, raw, create_new=True)
     descriptor = os.open(journal, os.O_WRONLY | os.O_APPEND | os.O_CLOEXEC | os.O_NOFOLLOW)
     try:
@@ -5132,8 +5250,9 @@ def necessity_new_event(state: dict[str, Any], args: argparse.Namespace, kind: s
     return event
 
 
-def necessity_published(relative: str, *, data_root: Path | None = None) -> bytes:
-    root = data_root if data_root is not None else repository_root()
+def necessity_published(relative: str, *, data_root: Path | None = None,
+                        root: Path | None = None) -> bytes:
+    root = data_root if data_root is not None else (repository_root() if root is None else root)
     path = root / relative
     reject_symlink_ancestors(path, include_target=True)
     raw = path.read_bytes()
@@ -5142,7 +5261,8 @@ def necessity_published(relative: str, *, data_root: Path | None = None) -> byte
     return raw
 
 
-def necessity_replan_transition(state: dict[str, Any], successor: str | None = None) -> dict[str, Any]:
+def necessity_replan_transition(state: dict[str, Any], successor: str | None = None,
+                                *, root: Path | None = None) -> dict[str, Any]:
     if state["state"] != "replan_required":
         raise StateError("only an observed requirement-preserving replan can replace this execution")
     module = necessity_reconstruction_module()
@@ -5152,10 +5272,10 @@ def necessity_replan_transition(state: dict[str, Any], successor: str | None = N
         if len(records) != 1:
             raise StateError("stopped execution has no unique verified reconstruction")
         archive, contract_path = records[0]
-        contract = json.loads(necessity_published(contract_path))
-        necessity_published(archive)
-        necessity_published("docs/plan/replanned.md")
-        necessity_published("docs/plan/plan.md")
+        contract = json.loads(necessity_published(contract_path, root=root))
+        necessity_published(archive, root=root)
+        necessity_published("docs/plan/replanned.md", root=root)
+        necessity_published("docs/plan/plan.md", root=root)
         sources = contract.get("sources", [contract.get("source", {})])
         source = [item for item in sources if item.get("path") == state["plan_path"]]
         if len(source) != 1:
@@ -5163,7 +5283,8 @@ def necessity_replan_transition(state: dict[str, Any], successor: str | None = N
         source = source[0]
         if source.get("reason_codes", contract.get("reason_codes")) != state["replan_reason_codes"]:
             raise StateError("reconstruction changed the observed stop reasons")
-        original = git_output(repository_root(), "show", f"{state['source_head']}:{state['plan_path']}").decode()
+        root = repository_root() if root is None else root
+        original = git_output(root, "show", f"{state['source_head']}:{state['plan_path']}").decode()
         source_original = source.get("original_content", source.get("content"))
         if not isinstance(source_original, str):
             raise StateError("reconstruction has no preserved original source requirements")
@@ -5180,18 +5301,19 @@ def necessity_replan_transition(state: dict[str, Any], successor: str | None = N
         if successor is not None:
             if successor not in allowed:
                 raise StateError("new execution is not a verified successor of the preserved source")
-            necessity_published(successor)
+            necessity_published(successor, root=root)
         return {"kind": "reconstruction", "source_genesis_digest": state["genesis_digest"],
                 "source_event_chain_digest": state["event_chain_digest"], "contract": contract_path,
-                "contract_digest": digest(necessity_published(contract_path)), "archive": archive,
+                "contract_digest": digest(necessity_published(contract_path, root=root)), "archive": archive,
                 "successors": allowed}
     except module.RestructureError as exc:
         raise StateError(str(exc)) from exc
 
 
-def necessity_independent_external_paths(*paths: Path) -> None:
+def necessity_independent_external_paths(*paths: Path, root: Path | None = None) -> None:
     """Keep new independent state and approval outside every registered checkout."""
-    for record in git_output(repository_root(), "worktree", "list", "--porcelain", "-z").split(b"\0\0"):
+    root = repository_root() if root is None else root
+    for record in git_output(root, "worktree", "list", "--porcelain", "-z").split(b"\0\0"):
         if not record:
             continue
         fields = [field[9:] for field in record.split(b"\0") if field.startswith(b"worktree ")]
@@ -5205,9 +5327,10 @@ def necessity_independent_external_paths(*paths: Path) -> None:
             raise StateError("independent state and approval must stay outside all registered checkouts")
 
 
-def necessity_independent_snapshot(source: dict[str, Any], worktree: str) -> dict[str, Any]:
+def necessity_independent_snapshot(source: dict[str, Any], worktree: str,
+                                 *, root: Path | None = None) -> dict[str, Any]:
     """Read frozen source custody and bytes without acquiring source write authority."""
-    root = repository_root()
+    root = repository_root() if root is None else root
     checkout = Path(worktree)
     if not checkout.is_absolute() or str(checkout) != os.path.normpath(worktree):
         raise StateError("independent work needs a canonical source checkout")
@@ -5248,8 +5371,8 @@ def necessity_independent_snapshot(source: dict[str, Any], worktree: str) -> dic
                     or records[0]["worktree_identity"] != guard.worktree_identity(checkout)
                     or records[0]["branch_ref"] != guard.git_text(checkout, "symbolic-ref", "HEAD")):
                 raise StateError("independent source has no unique unchanged registered task identity")
-            require_predecessor_ancestry(records[0]["start_commit"], source["source_head"])
-            require_predecessor_ancestry(records[0]["accepted_tip"], source["source_head"])
+            require_predecessor_ancestry(records[0]["start_commit"], source["source_head"], root=root)
+            require_predecessor_ancestry(records[0]["accepted_tip"], source["source_head"], root=root)
             necessity_task_plan_identity(source["plan_path"], records[0], guard, checkout)
             # An expired lease grants no write authority, but does not erase historical custody.
             custody = canonical_digest(records[0])
@@ -5257,12 +5380,11 @@ def necessity_independent_snapshot(source: dict[str, Any], worktree: str) -> dic
         raise StateError(str(exc)) from exc
     index_name = git_output(checkout, "rev-parse", "--git-path", "index").decode().strip()
     index = Path(index_name) if Path(index_name).is_absolute() else checkout / index_name
-    helper = necessity_repair_validation()
-    index_digest = helper.hash_file(sys.modules[__name__], index, private=False)
+    index_digest = hash_file(index, private=False)
     patch = git_output(checkout, "-c", "core.fsmonitor=false", "--no-optional-locks", "diff",
                        "--no-ext-diff", "--no-textconv", "--binary", "--full-index", source["source_head"], "--")
     if (len(patch) > CANDIDATE_MANIFEST_MAX_BYTES
-            or helper.hash_file(sys.modules[__name__], index, private=False) != index_digest):
+            or hash_file(index, private=False) != index_digest):
         raise StateError("independent source snapshot is oversized or unstable")
     return {"worktree": worktree, "plan_digest": digest(original),
             "index_digest": index_digest, "candidate_digest": digest(patch), "custody_digest": custody}
@@ -5270,8 +5392,10 @@ def necessity_independent_snapshot(source: dict[str, Any], worktree: str) -> dic
 
 def necessity_independent_reference(
     transition: dict[str, Any], source: dict[str, Any], child: dict[str, Any], *, admission: bool = False,
+    root: Path | None = None,
 ) -> dict[str, Any]:
     """Verify one independent_work history record, never source continuation authority."""
+    root = repository_root() if root is None else root
     cloud_exact(transition, {"kind", "authorization"}, "independent-work transition")
     if transition["kind"] != "independent_work":
         raise StateError("independent work has another transition kind")
@@ -5305,8 +5429,7 @@ def necessity_independent_reference(
             raise StateError("independent work requires actual approval and an explicit retained stop")
     if digest(necessity_private_read(source_path)) != value["source_state_digest"]:
         raise StateError("independent work changed the original source state")
-    helper = necessity_repair_validation()
-    helper.historical_policy(sys.modules[__name__], source, child["execution_policy"])
+    historical_policy(source, child["execution_policy"], root=root)
     snapshot = cloud_exact(value["source_snapshot"],
         {"worktree", "plan_digest", "index_digest", "candidate_digest", "custody_digest"}, "frozen source snapshot")
     cloud_text(snapshot["worktree"], "frozen source worktree", 4096)
@@ -5321,18 +5444,19 @@ def necessity_independent_reference(
     source_records = source_journal.with_name(source_journal.name + ".records")
     if authorization_path.is_relative_to(source_records) or candidate_path.is_relative_to(source_records):
         raise StateError("independent evidence cannot occupy the original source event-identity directory")
-    necessity_independent_external_paths(authorization_path, candidate_path, child_path, child_journal)
+    necessity_independent_external_paths(authorization_path, candidate_path, child_path, child_journal,
+                                         root=root)
     if (candidate_path.stat().st_size > CANDIDATE_MANIFEST_MAX_BYTES
             or candidate["digest"] != snapshot["candidate_digest"]
-            or helper.hash_file(sys.modules[__name__], candidate_path) != candidate["digest"]):
+            or hash_file(candidate_path) != candidate["digest"]):
         raise StateError("independent work lost or substituted the frozen source candidate")
     retained = value["retained_plan_path"]
     if (not isinstance(retained, str) or not retained.startswith("docs/plan/backlog/")
             or Path(retained).as_posix() != retained or ".." in Path(retained).parts
             or Path(retained).name != Path(source["plan_path"]).name):
         raise StateError("independent work needs the source's exact published backlog identity")
-    original = git_output(repository_root(), "show", f"{source['source_head']}:{source['plan_path']}").decode()
-    preserved = git_output(repository_root(), "show", f"{child['source_head']}:{retained}").decode()
+    original = git_output(root, "show", f"{source['source_head']}:{source['plan_path']}").decode()
+    preserved = git_output(root, "show", f"{child['source_head']}:{retained}").decode()
     expected_plan = re.sub(r"^status: in_progress$", "status: backlog", original, count=1, flags=re.MULTILINE)
     if preserved != expected_plan:
         raise StateError("independent work changed protected source bytes beyond backlog status")
@@ -5341,17 +5465,18 @@ def necessity_independent_reference(
         module.validate_lifecycle_evolution(original, preserved, "independent retained source")
     except module.RestructureError as exc:
         raise StateError(str(exc)) from exc
-    if admission and necessity_independent_snapshot(source, snapshot["worktree"]) != snapshot:
+    if admission and necessity_independent_snapshot(source, snapshot["worktree"], root=root) != snapshot:
         raise StateError("independent source custody, index or candidate changed before admission")
     return value
 
 
 def necessity_parent_timeout_read(reference: Any, label: str,
-                                  maximum: int | None = EXECUTION_STATE_MAX_BYTES) -> tuple[Path, bytes | None]:
+                                  maximum: int | None = EXECUTION_STATE_MAX_BYTES,
+                                  root: Path | None = None) -> tuple[Path, bytes | None]:
     cloud_exact(reference, {"path", "digest"}, label)
     require_digest(reference["digest"], label + " digest")
     path = necessity_private_destination(reference["path"], label)
-    necessity_independent_external_paths(path)
+    necessity_independent_external_paths(path, root=root)
     descriptor = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         before = os.fstat(descriptor)
@@ -5382,13 +5507,15 @@ def necessity_parent_timeout_read(reference: Any, label: str,
 
 def necessity_parent_timeout_reference(
     transition: dict[str, Any], source: dict[str, Any], child: dict[str, Any], *, admission: bool = False,
+    root: Path | None = None,
 ) -> dict[str, Any]:
     """Verify retained parent observations, never product correctness or old-run authority."""
+    root = repository_root() if root is None else root
     cloud_exact(transition, {"kind", "authorization"}, "parent-timeout transition")
     if transition["kind"] != "parent_validation_timeout":
         raise StateError("parent timeout has another transition kind")
-    helper = necessity_repair_validation()
-    authorization_path, raw = necessity_parent_timeout_read(transition["authorization"], "parent-timeout authorization")
+    authorization_path, raw = necessity_parent_timeout_read(transition["authorization"], "parent-timeout authorization",
+                                                            root=root)
     value = cloud_exact(cloud_json(raw), {
         "schema_version", "owner_authorization", "owner_source", "parent_judgment", "parent_disposition", "source_state",
         "source_journal", "source_pointer", "source_candidate", "saved_plan", "capture", "process",
@@ -5432,7 +5559,8 @@ def necessity_parent_timeout_reference(
                 "saved_plan", "capture", "process", "forensic", "failed_prefix"):
         maximum = (None if key == "source_journal" else CANDIDATE_MANIFEST_MAX_BYTES
                    if key in {"source_candidate", "current_candidate"} else EXECUTION_STATE_MAX_BYTES)
-        files[key] = necessity_parent_timeout_read(value[key], "parent-timeout " + key, maximum)
+        files[key] = necessity_parent_timeout_read(value[key], "parent-timeout " + key, maximum,
+                                                   root=root)
     if (files["source_state"][0] != source_path or files["source_state"][1] != necessity_bytes(source)
             or files["source_journal"][0] != source_journal
             or digest(files["source_candidate"][1]) != failure["target_digest"]):
@@ -5445,7 +5573,7 @@ def necessity_parent_timeout_reference(
     paths = [authorization_path, *(item[0] for item in files.values())]
     records = source_journal.with_name(source_journal.name + ".records")
     registry = Path(source["reviewer_registry_path"])
-    current_index = necessity_index(repository_root())
+    current_index = necessity_index(root)
     identities = [source_path, source_journal, records, registry, current_index]
     locks = [path.with_name(path.name + ".lock") for path in (source_path, source_journal, registry, current_index)]
     protected = [*identities, *locks]
@@ -5460,7 +5588,7 @@ def necessity_parent_timeout_reference(
         raise StateError("parent timeout changed its new lifecycle identity")
     if admission:
         destinations = [child_path, lifecycle, child_journal, child_journal.with_name(child_journal.name + ".records")]
-        necessity_independent_external_paths(*destinations)
+        necessity_independent_external_paths(*destinations, root=root)
         protected_outputs = [*paths, *protected]
         outputs = [*destinations, child_path.with_name(child_path.name + ".lock")]
         if (any(a == b or a.is_relative_to(b) or b.is_relative_to(a) for a, b in itertools.combinations(outputs, 2))
@@ -5472,7 +5600,7 @@ def necessity_parent_timeout_reference(
     if prefix != failure["evidence"]:
         raise StateError("parent timeout changed its failed authoritative command prefix")
     commands = prefix["commands"]
-    declared = plan_list_field(source, "validation")
+    declared = plan_list_field(source, "validation", root=root)
     if (not commands or [item["command"] for item in commands] != declared[:len(commands)]
             or any(item["exit_status"] != 0 for item in commands[:-1]) or commands[-1]["exit_status"] == 0):
         raise StateError("parent timeout does not retain the unchanged failed command prefix")
@@ -5516,12 +5644,13 @@ def necessity_parent_timeout_reference(
             or prefix["started_unix_ns"] > start or finish > prefix["finished_unix_ns"]):
         raise StateError("parent timeout changed the original working environment or validation interval")
     if admission:
-        root = repository_root()
+        root = repository_root() if root is None else root
         registered = git_output(root, "worktree", "list", "--porcelain", "-z").split(b"\0")
         if checkout != root or b"worktree " + os.fsencode(checkout) not in registered:
             raise StateError("parent timeout must retain its exact registered task checkout")
-        necessity_task_binding(child["plan_path"], "binding the actual fresh parent-timeout candidate")
-        if necessity_context(child, target=True, runnable=True) != value["current_candidate"]["digest"]:
+        necessity_task_binding(child["plan_path"], "binding the actual fresh parent-timeout candidate",
+                               root=root)
+        if necessity_context(child, target=True, runnable=True, root=root) != value["current_candidate"]["digest"]:
             raise StateError("parent timeout current write-scope candidate differs from its explicit retained snapshot")
     expected_forensic = {"execution_genesis_digest": source["genesis_digest"],
         "failure_event_digest": failure["event_digest"], "affected_invariant_digest": source["primary_invariant_digest"],
@@ -5534,8 +5663,8 @@ def necessity_parent_timeout_reference(
             or any(operation.get(key) != item for key, item in expected_operation.items())
             or diagnosis["evidence"]["reproduction_digest"] != value["forensic"]["digest"]):
         raise StateError("parent timeout forensic observation is not bound to the confirmed diagnosis")
-    helper.historical_policy(sys.modules[__name__], source, child["execution_policy"])
-    root = repository_root()
+    historical_policy(source, child["execution_policy"], root=root)
+    root = repository_root() if root is None else root
     original = git_output(root, "show", f"{source['source_head']}:{source['plan_path']}")
     current = git_output(root, "show", f"{child['source_head']}:{child['plan_path']}")
     saved = files["saved_plan"][1]
@@ -5552,7 +5681,7 @@ def necessity_parent_timeout_reference(
     except module.RestructureError as exc:
         raise StateError(str(exc)) from exc
     adopted = child["execution_policy"]["value"]["controller_adoption_commit"]
-    specifications = plan_list_field(source, "required_specs")
+    specifications = plan_list_field(source, "required_specs", root=root)
     prefix = (".project-agent-workflow/" if (root / ".project-agent-workflow/scripts/execution-state-core.py").is_file()
               else "")
     # The workflow specification was renamed (SPEC_PLAN_WORKFLOW.md ->
@@ -5592,32 +5721,35 @@ def necessity_parent_timeout_reference(
     return value
 
 
-def necessity_retained_unfinished(state: dict[str, Any]) -> list[dict[str, Any]]:
+def necessity_retained_unfinished(state: dict[str, Any],
+                                  *, root: Path | None = None) -> list[dict[str, Any]]:
+    root = repository_root() if root is None else root
     retained = []
     child = state
-    for source in necessity_prior_states(state):
+    for source in necessity_prior_states(state, root=root):
         transition = child["prior_execution"]["transition"]
         if isinstance(transition, dict) and transition.get("kind") == "independent_work":
-            value = necessity_independent_reference(transition, source, child)
+            value = necessity_independent_reference(transition, source, child, root=root)
             retained.append({"authority": "retained_non_runnable", "state_path": value["source_state_path"],
                 "plan": source["plan_path"], "retained_plan": value["retained_plan_path"], "state": source["state"],
                 "owner_stop": value["source_stop"], "current_work": source["current_work"],
-                "acceptance": plan_list_field(source, "acceptance"), "write_scope": plan_write_scope(source),
+                "acceptance": plan_list_field(source, "acceptance", root=root), "write_scope": plan_write_scope(source, root=root),
                 "candidate": value["source_candidate"],
                 "unknown_historical_consumption": source["execution_policy"]["value"]["unknown_historical_consumption"]})
         elif isinstance(transition, dict) and transition.get("kind") == "parent_validation_timeout":
-            value = necessity_parent_timeout_reference(transition, source, child)
+            value = necessity_parent_timeout_reference(transition, source, child, root=root)
             retained.append({"authority": "retained_non_runnable", "state_path": value["source_state"]["path"],
                 "plan": source["plan_path"], "retained_plan": source["plan_path"], "state": source["state"],
                 "transition": transition["kind"], "current_work": source["current_work"],
-                "acceptance": plan_list_field(source, "acceptance"), "write_scope": plan_write_scope(source),
+                "acceptance": plan_list_field(source, "acceptance", root=root), "write_scope": plan_write_scope(source, root=root),
                 "candidate": value["source_candidate"], "admitted_candidate": value["current_candidate"],
                 "unknown_historical_consumption": source["execution_policy"]["value"]["unknown_historical_consumption"]})
         child = source
     return retained
 
 
-def necessity_prior_states(state: dict[str, Any], *, registry: dict[str, Any] | None = None):
+def necessity_prior_states(state: dict[str, Any], *, registry: dict[str, Any] | None = None,
+                           root: Path | None = None):
     # Every link is immutable retained evidence, not a fresh observation budget.
     seen = {state["genesis_digest"]}
     child = state
@@ -5628,7 +5760,9 @@ def necessity_prior_states(state: dict[str, Any], *, registry: dict[str, Any] | 
         cloud_exact(reference, {"state_path", "genesis_digest", "event_chain_digest", "plan", "state",
                                "cumulative_known", "transition"}, "retained execution link")
         path = Path(reference["state_path"])
-        require_outside_repository(path, "retained execution link")
+        if root is None:
+            root = repository_root()
+        require_outside_repository(path, "retained execution link", root=root)
         previous = read_state(path)
         if (previous["schema_version"] != NECESSITY_SCHEMA_VERSION
                 or previous["genesis_digest"] in seen
@@ -5642,7 +5776,7 @@ def necessity_prior_states(state: dict[str, Any], *, registry: dict[str, Any] | 
         # the merge-base in-scope guard); every other link must descend
         # from the accepted predecessor source.
         if not (isinstance(transition, dict) and transition.get("kind") == RETIREMENT_TRANSITION_KIND):
-            require_predecessor_ancestry(previous["source_head"], child["source_head"])
+            require_predecessor_ancestry(previous["source_head"], child["source_head"], root=root)
         if previous["reviewer_registry_path"] != child["reviewer_registry_path"]:
             raise StateError("retained execution replaced the canonical reviewer registry")
         validate_reviewer_registry_reference(previous["reviewer_registry"], registry, exact=False)
@@ -5655,35 +5789,32 @@ def necessity_prior_states(state: dict[str, Any], *, registry: dict[str, Any] | 
                           != {key: value for key, value in child["execution_policy"].items() if key != "commit"})
         independent = isinstance(transition, dict) and transition.get("kind") == "independent_work"
         if independent:
-            necessity_independent_reference(transition, previous, child)
+            necessity_independent_reference(transition, previous, child, root=root)
         parent_timeout = isinstance(transition, dict) and transition.get("kind") == "parent_validation_timeout"
         if parent_timeout:
-            necessity_parent_timeout_reference(transition, previous, child)
+            necessity_parent_timeout_reference(transition, previous, child, root=root)
         maintenance = isinstance(transition, dict) and transition.get("kind") == "accepted_maintenance_resume"
         if maintenance:
-            observed = necessity_repair_validation().maintenance_transition(sys.modules[__name__], transition, previous, child)
-            for key, value in observed.items():
-                expected[key] += value
+            # The accepted-maintenance verifier retired with the plan
+            # machinery (Issue #125): the link is refused explicitly
+            # here instead of being re-verified or silently admitted.
+            raise StateError("retained maintenance transition can no longer be verified; the maintenance resume form is retired")
         retirement_link = isinstance(transition, dict) and transition.get("kind") == RETIREMENT_TRANSITION_KIND
         if retirement_link:
-            necessity_repair_validation().retirement_successor_transition(
-                sys.modules[__name__], transition, previous, child)
+            raise StateError("retained retirement transition can no longer be verified; the retirement successor form is retired")
+        if isinstance(transition, dict) and transition.get("kind") in {"independent_repair", "checked_repair_resume"}:
+            raise StateError("retained repair transition can no longer be verified; the repair resume form is retired")
         correction = isinstance(transition, dict) and transition.get("repair_validation_correction") is not None
-        if (changed_policy or correction) and not independent and not parent_timeout and not maintenance \
-                and not retirement_link:
-            if changed_policy and previous["state"] == "accepted":
-                if transition is not None and (
-                        not isinstance(transition, dict) or transition.get("kind") != "checked_repair_resume"):
-                    raise StateError("accepted history does not authorize this changed-policy transition")
-                necessity_repair_validation().historical_policy(sys.modules[__name__], previous, child["execution_policy"])
-                if correction:
-                    necessity_repair_validation().verify_resume_reference(sys.modules[__name__], transition)
-            elif not isinstance(transition, dict) or transition.get("kind") != "independent_repair":
-                if not correction or transition.get("kind") != "checked_repair_resume" or changed_policy:
-                    raise StateError("retained continuation changed its adopted policy without a corrected repair")
-                necessity_repair_validation().verify_resume_reference(sys.modules[__name__], transition)
+        if (changed_policy or correction) and not independent and not parent_timeout:
+            if changed_policy and not correction and previous["state"] == "accepted" and transition is None:
+                # An accepted predecessor whose adopted policy advanced
+                # only in its controller adoption commit is ordinary
+                # continuation, not one of the retired repair forms:
+                # verify the retained policy link with the migrated
+                # historical policy check instead of refusing it.
+                historical_policy(previous, child["execution_policy"], root=root)
             else:
-                necessity_repair_validation().verify_transition(sys.modules[__name__], transition, previous, child)
+                raise StateError("retained continuation changed its adopted policy or carries a repair correction; such history can no longer be verified")
         if transition is not None:
             if not isinstance(transition, dict) or transition.get("kind") not in {
                 "reconstruction", "independent_repair", "checked_repair_resume", "independent_work",
@@ -5696,7 +5827,7 @@ def necessity_prior_states(state: dict[str, Any], *, registry: dict[str, Any] | 
                         or transition.get("source_event_chain_digest") != previous["event_chain_digest"]
                         or child["plan_path"] not in transition.get("successors", [])):
                     raise StateError("retained reconstruction changed its source or admitted successor")
-                contract = git_output(repository_root(), "show", f"{child['source_head']}:{transition['contract']}")
+                contract = git_output(root, "show", f"{child['source_head']}:{transition['contract']}")
                 if digest(contract) != transition["contract_digest"]:
                     raise StateError("retained reconstruction differs from its published contract")
                 expected["reconstructions"] += 1
@@ -5707,187 +5838,24 @@ def necessity_prior_states(state: dict[str, Any], *, registry: dict[str, Any] | 
         child = previous
 
 
-def necessity_repair_source(source: dict[str, Any], repair_path: str, *, checked: bool,
-                            admitted_resume: dict[str, Any] | None = None) -> None:
-    root = repository_root()
-    module = necessity_reconstruction_module()
-    original = git_output(root, "show", f"{source['source_head']}:{source['plan_path']}").decode()
-    if admitted_resume is None:
-        live = necessity_published(source["plan_path"]).decode()
-    else:
-        if (not checked or admitted_resume["plan_path"] != source["plan_path"]
-                or admitted_resume["primary_invariant_digest"] != source["primary_invariant_digest"]):
-            raise StateError("retained repair resumption changed its source plan or invariant")
-        try:
-            raw = module.repair_published_file(admitted_resume["source_head"], source["plan_path"])[1]
-        except module.RestructureError as exc:
-            raise StateError(str(exc)) from exc
-        if digest(raw) != admitted_resume["plan_digest"]:
-            raise StateError("retained repair resumption changed its admitted source snapshot")
-        live = raw.decode()
-    before, after = module.parse_manifest(original), module.parse_manifest(live)
-    expected_predecessors = module.items(before, "predecessor_plans") + [repair_path]
-    if (module.items(after, "predecessor_plans") != expected_predecessors
-            or module.scalar(after, "status") != ("in_progress" if checked else "deferred")):
-        raise StateError("source repair prerequisite or lifecycle is not the exact recorded transition")
-    for field in set(before) | set(after):
-        if field not in {"status", "completion_deferred_reason", "predecessor_plans"} and before.get(field) != after.get(field):
-            raise StateError("independent repair changed a protected source boundary: " + field)
-    try:
-        # Validate task/notes bytes as well as the preserved parsed manifest.
-        before_body = module.project_lifecycle_fields(original, {"predecessor_plans"})
-        after_body = module.project_lifecycle_fields(live, {"predecessor_plans"})
-        module.validate_lifecycle_body_transition(before_body, after_body, "independent repair source")
-    except module.RestructureError as exc:
-        raise StateError(str(exc)) from exc
 
 
-def _necessity_checked_repair_proof(
-    source: dict[str, Any], repair: dict[str, Any], original: dict[str, Any], *,
-    admitted_resume: dict[str, Any] | None = None,
-) -> tuple[dict[str, Any], bytes, bytes]:
-    link = original["prior_execution"]
-    if (source["state"] != "repair_required" or repair["state"] != "accepted" or not link
-            or original["plan_path"] == source["plan_path"] or repair["plan_path"] != original["plan_path"]
-            or repair["primary_invariant_digest"] != original["primary_invariant_digest"]
-            or link["genesis_digest"] != source["genesis_digest"]):
-        raise StateError("source resumption lacks its independently accepted separate repair")
-    helper = necessity_repair_validation()
-    classification = helper.classification(sys.modules[__name__], source)
-    commands, focused, correction = helper.effective(sys.modules[__name__], source)
-    expected = {"kind": "independent_repair", "source_genesis_digest": source["genesis_digest"],
-                "classification_digest": classification["event_digest"],
-                **({"repair_validation_correction": correction} if correction is not None else {})}
-    if link["transition"] != expected:
-        raise StateError("accepted repair lost its original independently classified admission")
-    root = repository_root()
-    original_plan = git_output(root, "show", f"{original['source_head']}:{original['plan_path']}")
-    if (digest(original_plan) != original["plan_digest"]
-            or plan_write_scope(original) != classification["evidence"]["repair_write_scope"]
-            or plan_list_field(original, "validation") != commands
-            or focused is not None and plan_list_field(original, "focused_validation") != focused):
-        raise StateError("original repair admission changed its classified scope or validation")
-    if correction is not None:
-        helper.verify_transition(sys.modules[__name__], link["transition"], source, original)
-    necessity_accepted_history(repair)
-    accepted = repair["accepted_source_head"]
-    if admitted_resume is not None:
-        require_predecessor_ancestry(accepted, admitted_resume["source_head"])
-    patch = git_output(root, "diff", "--binary", "--full-index", repair["source_head"], accepted, "--", *plan_write_scope(repair))
-    if digest(patch) != repair["accepted_candidate_digest"]:
-        raise StateError("checked repair commit does not contain its exact reviewed product")
-    necessity_require_completion(repair, repair["accepted_candidate_digest"])
-    module = necessity_reconstruction_module()
-    head = None if admitted_resume is None else admitted_resume["source_head"]
-    try:
-        archive = module.activation_checked_pairs(source_head=head).get(repair["plan_path"])
-        if not archive:
-            raise StateError("separate repair is not uniquely checked and archived")
-        if head is None:
-            if (root / repair["plan_path"]).exists():
-                raise StateError("separate repair still has its active plan")
-            archive_bytes = necessity_published(archive)
-            checked_index = necessity_published("docs/plan/checked.md")
-        else:
-            if module.repair_published_file(head, repair["plan_path"], optional=True) is not None:
-                raise StateError("retained checked repair still had its active plan")
-            archive_bytes = module.repair_published_file(head, archive)[1]
-            checked_index = module.repair_published_file(head, "docs/plan/checked.md")[1]
-    except module.RestructureError as exc:
-        raise StateError(str(exc)) from exc
-    transition = {"kind": "checked_repair_resume", "source_genesis_digest": source["genesis_digest"],
-                  "failure_digest": source["current_work"]["failure"]["event_digest"],
-                  "diagnosis_digest": source["current_work"]["diagnosis"]["event_digest"],
-                  "classification_digest": source["current_work"]["classification"]["event_digest"],
-                  "repair_genesis_digest": repair["genesis_digest"], "repair_accepted_commit": accepted,
-                  "checked_repair": archive,
-                  **({"repair_validation_correction": correction} if correction is not None else {})}
-    return transition, archive_bytes, checked_index
-
-
-def necessity_checked_repair(
-    source: dict[str, Any], ancestors: list[dict[str, Any]], *, repair: dict[str, Any] | None = None,
-) -> tuple[dict[str, Any], bytes, bytes]:
-    """Resolve original repair admission through verified same-plan resumptions."""
-    retained: dict[str, dict[str, Any]] = {}
-    originals: dict[str, dict[str, Any]] = {}
-    resumed_sources: set[str] = set()
-    succeeded_retirements: set[str] = set()
-    retirement_correspondences: set[str] = set()
-    for item in reversed(ancestors):
-        genesis = item["genesis_digest"]
-        if genesis in retained:
-            raise StateError("retained repair proof repeats an execution identity")
-        link = item["prior_execution"]
-        transition = None if not link else link["transition"]
-        if transition and transition.get("kind") == "independent_repair":
-            originals[genesis] = item
-        elif transition and transition.get("kind") == "checked_repair_resume":
-            stopped = retained.get(transition.get("source_genesis_digest"))
-            checked = retained.get(transition.get("repair_genesis_digest"))
-            original = None if checked is None else originals.get(checked["genesis_digest"])
-            if (stopped is None or checked is None or original is None
-                    or stopped["genesis_digest"] in resumed_sources):
-                raise StateError("retained repair resumption has missing, cyclic or forked proof")
-            expected, _, _ = _necessity_checked_repair_proof(stopped, checked, original, admitted_resume=item)
-            if transition != expected:
-                raise StateError("retained repair resumption changed its accepted checked evidence")
-            necessity_repair_source(stopped, expected["checked_repair"], checked=True, admitted_resume=item)
-            resumed_sources.add(stopped["genesis_digest"])
-            if stopped["genesis_digest"] in originals:
-                originals[genesis] = originals[stopped["genesis_digest"]]
-        elif transition and transition.get("kind") == "accepted_maintenance_resume":
-            stopped = retained.get(transition.get("source_genesis_digest"))
-            if stopped is None or stopped["genesis_digest"] in resumed_sources:
-                raise StateError("retained maintenance resumption has missing, cyclic or forked original proof")
-            necessity_repair_validation().maintenance_transition(sys.modules[__name__], transition, stopped, item)
-            resumed_sources.add(stopped["genesis_digest"])
-            if stopped["genesis_digest"] in originals:
-                originals[genesis] = originals[stopped["genesis_digest"]]
-        elif transition and transition.get("kind") == RETIREMENT_TRANSITION_KIND:
-            retired = retained.get(transition.get("predecessor_genesis_digest"))
-            if retired is None or retired["genesis_digest"] in succeeded_retirements:
-                raise StateError("retained retirement succession has missing or forked proof")
-            correspondence_digest = transition.get("correspondence_digest")
-            if correspondence_digest is not None and correspondence_digest in retirement_correspondences:
-                raise StateError("retirement and successor admission is permitted at most once per correspondence")
-            necessity_repair_validation().retirement_successor_transition(
-                sys.modules[__name__], transition, retired, item)
-            succeeded_retirements.add(retired["genesis_digest"])
-            if correspondence_digest is not None:
-                retirement_correspondences.add(correspondence_digest)
-            if retired["genesis_digest"] in originals:
-                originals[genesis] = originals[retired["genesis_digest"]]
-        retained[genesis] = item
-    repairs = [(item, originals[item["genesis_digest"]]) for item in ancestors
-               if item["state"] == "accepted" and item["genesis_digest"] in originals
-               and originals[item["genesis_digest"]]["prior_execution"]["genesis_digest"] == source["genesis_digest"]]
-    if len(repairs) != 1 or repair is not None and repairs[0][0]["genesis_digest"] != repair["genesis_digest"]:
-        raise StateError("source resumption has no unique accepted repair in retained history")
-    return _necessity_checked_repair_proof(source, repairs[0][0], repairs[0][1])
-
-
-def necessity_init(args: argparse.Namespace) -> None:
+def necessity_init(args: argparse.Namespace, *, root: Path | None = None) -> None:
+    root = repository_root() if root is None else root
     timeout_input = getattr(args, "parent_timeout_evidence", None)
-    maintenance_input = getattr(args, "maintenance_correspondence", None)
-    maintenance_digest = getattr(args, "maintenance_correspondence_digest", None)
-    if (maintenance_input is None) != (maintenance_digest is None):
-        raise StateError("maintenance admission requires both its exact correspondence and inspected digest")
-    if maintenance_input is not None:
-        necessity_private_destination(maintenance_input, "accepted maintenance correspondence")
-        require_digest(maintenance_digest, "accepted maintenance correspondence digest")
-    if sum(bool(value) for value in (timeout_input, maintenance_input, getattr(args, "independent_work_evidence", None))) > 1:
-        raise StateError("parent timeout, independent work and accepted maintenance are distinct admissions")
+    if sum(bool(value) for value in (timeout_input, getattr(args, "independent_work_evidence", None))) > 1:
+        raise StateError("parent timeout and independent work are distinct admissions")
     if (args.implementation_mode != "parent_direct" or getattr(args, "review_mode", "native") != "native"
             or args.group_state or args.group_permit or args.predecessor_state or args.predecessor_checkpoint):
         raise StateError("prospective admission is serial parent-direct; no inherited candidate/group authority")
     if not ID_RE.fullmatch(args.run_id):
         raise StateError("invalid prospective run identity")
-    policy = necessity_policy(args.execution_policy, args.execution_policy_commit, adopted=True)
-    necessity_verify_control(policy)
+    policy = necessity_policy(args.execution_policy, args.execution_policy_commit, adopted=True,
+                              root=root)
+    necessity_verify_control(policy, root=root)
     if not args.reviewer_registry:
         raise StateError("prospective execution requires its canonical reviewer registry")
-    if timeout_input or maintenance_input:
+    if timeout_input:
         registry_path = necessity_private_destination(
             str(Path(args.reviewer_registry).absolute()), "parent timeout reviewer registry")
         registry_snapshot = snapshot_reviewer_registry(registry_path, existing_private=True)
@@ -5895,11 +5863,10 @@ def necessity_init(args: argparse.Namespace) -> None:
         registry_snapshot = snapshot_reviewer_registry(Path(args.reviewer_registry))
     registry = reviewer_registry_reference(registry_snapshot)
     path = necessity_private_destination(str(Path(args.state).absolute()), "prospective execution state")
-    require_outside_repository(Path(args.lifecycle_state), "prospective lifecycle")
-    if getattr(args, "independent_work_evidence", None) or maintenance_input:
+    require_outside_repository(Path(args.lifecycle_state), "prospective lifecycle", root=root)
+    if getattr(args, "independent_work_evidence", None):
         lifecycle = necessity_private_destination(str(Path(args.lifecycle_state).absolute()), "independent lifecycle")
-        necessity_independent_external_paths(path, lifecycle)
-    root = repository_root()
+        necessity_independent_external_paths(path, lifecycle, root=root)
     plan = root / args.plan
     reject_symlink_ancestors(plan, include_target=True)
     text = plan.read_text(encoding="utf-8")
@@ -5933,7 +5900,7 @@ def necessity_init(args: argparse.Namespace) -> None:
     index_path = necessity_index(root)
     previous_pointer_bytes = necessity_private_read(index_path) if index_path.exists() else None
     independent_input = getattr(args, "independent_work_evidence", None)
-    if (independent_input or timeout_input or maintenance_input) and previous_pointer_bytes is None:
+    if (independent_input or timeout_input) and previous_pointer_bytes is None:
         raise StateError("retained-source admission requires its existing canonical source")
     if index_path.exists():
         previous = necessity_pointer(root)
@@ -5947,8 +5914,7 @@ def necessity_init(args: argparse.Namespace) -> None:
         if previous_review:
             validate_reviewer_registry_reference(previous_review["evidence"]["registry_reference"], registry_snapshot, exact=False)
         transition = None
-        maintenance_counts = {}
-        if necessity_repair_validation().maintenance_pending(sys.modules[__name__], previous_state) and not maintenance_input:
+        if maintenance_pending(previous_state):
             raise StateError("retained maintenance native effect is unsettled; no alternate source admission or reset")
         if previous_state["current_work"]["open_review"] or previous_state["current_work"]["open_correction"] or previous_state["current_work"]["hold"]:
             raise StateError("another prospective operation or actual authority hold remains unsettled")
@@ -5957,72 +5923,30 @@ def necessity_init(args: argparse.Namespace) -> None:
         if previous_state["state"] == "diagnosis_required" and not timeout_input:
             raise StateError("confirm and classify the retained failure before admitting another execution")
         if previous_state["state"] == "accepted":
-            necessity_accepted_history(previous_state)
-        ancestors = [previous_state, *necessity_prior_states(previous_state, registry=registry_snapshot)]
+            necessity_accepted_history(previous_state, root=root)
+        ancestors = [previous_state, *necessity_prior_states(previous_state, registry=registry_snapshot,
+                                                             root=root)]
         resumed = [item for item in ancestors if item["plan_path"] == args.plan]
         if timeout_input:
             authorization = necessity_private_destination(str(Path(timeout_input).absolute()), "parent-timeout authorization")
             transition = {"kind": "parent_validation_timeout", "authorization": {
                 "path": str(authorization), "digest": digest(necessity_private_read(authorization))}}
-            necessity_parent_timeout_reference(transition, previous_state, state, admission=True)
-            necessity_published("docs/plan/plan.md")
-        elif maintenance_input:
-            if previous_state["state"] != "repair_required" or previous_state["plan_path"] != args.plan:
-                raise StateError("accepted maintenance admits only the same independently classified stopped source")
-            helper = necessity_repair_validation()
-            protected = {Path(previous["state_path"]), Path(previous_state["journal"]["path"]),
-                         Path(previous_state["reviewer_registry_path"]), index_path,
-                         helper.maintenance_claim_path(sys.modules[__name__], previous_state)}
-            if any(output == item or output.is_relative_to(item) for output in (path, Path(args.lifecycle_state), journal)
-                   for item in protected):
-                raise StateError("maintenance fresh source destination aliases retained original evidence")
-            transition = {"kind": "accepted_maintenance_resume", "source_genesis_digest": previous_state["genesis_digest"],
-                "failure_digest": previous_state["current_work"]["failure"]["event_digest"],
-                "diagnosis_digest": previous_state["current_work"]["diagnosis"]["event_digest"],
-                "classification_digest": previous_state["current_work"]["classification"]["event_digest"],
-                "correspondence": {"path": maintenance_input, "digest": maintenance_digest}}
-            maintenance_counts = helper.maintenance_transition(sys.modules[__name__], transition, previous_state, state)
+            necessity_parent_timeout_reference(transition, previous_state, state, admission=True, root=root)
+            necessity_published("docs/plan/plan.md", root=root)
         elif "retirement" in previous_state:
-            if timeout_input or independent_input:
-                raise StateError("retired execution admits only its retirement successor")
-            advancement = None
-            if getattr(args, "advancement_instruction", None) or getattr(args, "advancement_instruction_digest", None):
-                if not getattr(args, "advancement_instruction", None) or not getattr(args, "advancement_instruction_digest", None):
-                    raise StateError("advancement owner instruction needs both its path and digest")
-                advancement = {"path": args.advancement_instruction,
-                               "digest": args.advancement_instruction_digest}
-            transition = necessity_repair_validation().retirement_successor_admission(
-                sys.modules[__name__], previous_state, state, advancement)
+            raise StateError("retired execution is terminal; retirement successor admission is no longer supported")
         elif resumed:
-            if previous_state["state"] != "accepted":
-                raise StateError("ancestor resumption cannot abandon the current unfinished execution")
-            source = resumed[0]
-            transition, _, _ = necessity_checked_repair(source, ancestors)
-            necessity_repair_source(source, transition["checked_repair"], checked=True)
+            raise StateError("ancestor resumption relied on the retired checked-repair verification; admission is no longer supported")
         elif independent_input:
             authorization_path = necessity_private_destination(str(Path(independent_input).absolute()),
                                                                "independent-work authorization")
             transition = {"kind": "independent_work", "authorization": {
                 "path": str(authorization_path), "digest": digest(necessity_private_read(authorization_path))}}
-            necessity_independent_reference(transition, previous_state, state, admission=True)
+            necessity_independent_reference(transition, previous_state, state, admission=True, root=root)
         elif previous_state["state"] == "replan_required" and not (root / previous_state["plan_path"]).exists():
-            transition = necessity_replan_transition(previous_state, args.plan)
+            transition = necessity_replan_transition(previous_state, args.plan, root=root)
         elif previous_state["state"] == "repair_required":
-            classification = previous_state["current_work"]["classification"]
-            if not classification:
-                raise StateError("repair admission lacks independent classification")
-            necessity_repair_source(previous_state, args.plan, checked=False)
-            repair_manifest = necessity_reconstruction_module().parse_manifest(text)
-            evidence = classification["evidence"]
-            repair_commands, focused_commands, correction = necessity_repair_validation().effective(sys.modules[__name__], previous_state)
-            if (repair_manifest.get("write_scope") != evidence["repair_write_scope"]
-                    or repair_manifest.get("validation") != repair_commands
-                    or focused_commands is not None and repair_manifest.get("focused_validation") != focused_commands):
-                raise StateError("separate repair changed its independently classified scope or validation roles")
-            transition = {"kind": "independent_repair", "source_genesis_digest": previous_state["genesis_digest"],
-                          "classification_digest": classification["event_digest"]}
-            if correction is not None:
-                transition["repair_validation_correction"] = correction
+            raise StateError("separate repair admission is no longer supported; the independent repair form is retired")
         elif previous_state["state"] != "accepted":
             raise StateError("complete the current execution or its verified repair/reconstruction before admitting new work")
         counters = {key: previous_state["current_work"][key] for key in NECESSITY_COUNTERS}
@@ -6031,8 +5955,6 @@ def necessity_init(args: argparse.Namespace) -> None:
             counters = {key: counters[key] + inherited["cumulative_known"][key] for key in NECESSITY_COUNTERS}
         if transition and transition["kind"] == "reconstruction":
             counters["reconstructions"] += 1
-        for key, value in maintenance_counts.items():
-            counters[key] += value
         state["prior_execution"] = {"state_path": previous["state_path"],
             "genesis_digest": previous_state["genesis_digest"], "event_chain_digest": previous_state["event_chain_digest"],
             "plan": previous_state["plan_path"], "state": previous_state["state"], "cumulative_known": counters,
@@ -6043,8 +5965,8 @@ def necessity_init(args: argparse.Namespace) -> None:
     necessity_projection(state)
     if len(necessity_bytes({"record_type": "prospective_execution_journal", "genesis": state})) > NECESSITY_EVENT_MAX_BYTES:
         raise StateError("prospective genesis exceeds its individual bound")
-    necessity_context(state)
-    necessity_task_binding(args.plan, "initializing prospective execution")
+    necessity_context(state, root=root)
+    necessity_task_binding(args.plan, "initializing prospective execution", root=root)
     if not timeout_input:
         index_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with contextlib.ExitStack() as admission_locks:
@@ -6059,28 +5981,26 @@ def necessity_init(args: argparse.Namespace) -> None:
             retained_lock = admission_locks.enter_context(necessity_read_lock(Path(state["prior_execution"]["state_path"])))
         if retained_lock is not None:
             fcntl.flock(retained_lock.fileno(), fcntl.LOCK_SH)
-        necessity_task_binding(args.plan, "admitting prospective execution under lock")
+        root = repository_root()
+        necessity_task_binding(args.plan, "admitting prospective execution under lock", root=root)
         observed_pointer = necessity_private_read(index_path) if index_path.exists() else None
         if observed_pointer != previous_pointer_bytes:
             raise StateError("prospective current execution changed before admission")
         if previous_pointer_bytes is not None:
-            helper = necessity_repair_validation()
-            if helper.maintenance_pending(sys.modules[__name__], previous_state) and not maintenance_input:
+            if maintenance_pending(previous_state):
                 raise StateError("maintenance effect was claimed before this source admission; retain the stopped source")
-            if maintenance_input:
-                retained_source = read_state(Path(state["prior_execution"]["state_path"]))
-                if helper.maintenance_transition(sys.modules[__name__], state["prior_execution"]["transition"], retained_source, state) != maintenance_counts:
-                    raise StateError("maintenance source observations changed under its admission lock")
         if independent_input:
             retained_source = read_state(Path(state["prior_execution"]["state_path"]))
-            necessity_independent_reference(state["prior_execution"]["transition"], retained_source, state, admission=True)
+            necessity_independent_reference(state["prior_execution"]["transition"], retained_source, state,
+                                            admission=True, root=root)
         if timeout_input:
             retained_source = read_state(Path(state["prior_execution"]["state_path"]))
-            necessity_parent_timeout_reference(state["prior_execution"]["transition"], retained_source, state, admission=True)
-            if (current_head(root) != args.source_head or necessity_published(args.plan) != text.encode()
-                    or necessity_published("docs/plan/plan.md").decode().splitlines() != active_index):
+            necessity_parent_timeout_reference(state["prior_execution"]["transition"], retained_source, state,
+                                                 admission=True, root=root)
+            if (current_head(root) != args.source_head or necessity_published(args.plan, root=root) != text.encode()
+                    or necessity_published("docs/plan/plan.md", root=root).decode().splitlines() != active_index):
                 raise StateError("parent-timeout published admission context changed under lock")
-            necessity_context(state, runnable=True)
+            necessity_context(state, runnable=True, root=root)
         if path.exists() or path.is_symlink() or journal.exists() or journal.is_symlink():
             raise StateError("prospective execution destination already exists")
         reject_symlink_ancestors(journal, include_target=True)
@@ -6110,9 +6030,10 @@ def necessity_init(args: argparse.Namespace) -> None:
             "genesis_digest": state["genesis_digest"]}), create_new=not index_path.exists())
 
 
-def necessity_validate_commands(state: dict[str, Any], evidence: dict[str, Any], stage: str) -> None:
+def necessity_validate_commands(state: dict[str, Any], evidence: dict[str, Any], stage: str,
+                                *, root: Path | None = None) -> None:
     field = "focused_validation" if stage == "focused_validation" else "validation"
-    expected = plan_list_field(state, field)
+    expected = plan_list_field(state, field, root=root)
     captures = evidence.get("commands", [])
     actual = [command.get("command") for command in captures]
     if actual != expected[:len(actual)] or not actual:
@@ -6121,7 +6042,9 @@ def necessity_validate_commands(state: dict[str, Any], evidence: dict[str, Any],
         raise StateError("passing validation omits a declared required command")
 
 
-def necessity_operation(args: argparse.Namespace, state: dict[str, Any]) -> None:
+def necessity_operation(args: argparse.Namespace, state: dict[str, Any],
+                        *, root: Path | None = None) -> None:
+    root = repository_root() if root is None else root
     path = Path(args.state).absolute()
     if args.run_id != state["run_id"]:
         raise StateError("prospective run identity mismatch")
@@ -6152,8 +6075,8 @@ def necessity_operation(args: argparse.Namespace, state: dict[str, Any]) -> None
         print(json.dumps(review_route_probe_packet(state), sort_keys=True, separators=(",", ":")))
         return
     if (command != "review-route-packet" and not (command == "check" and args.operation == "diagnosis_read")
-            and (command != "recover-state" or necessity_index(repository_root()).exists())):
-        pointer = necessity_pointer(repository_root())
+            and (command != "recover-state" or necessity_index(root).exists())):
+        pointer = necessity_pointer(root)
         if pointer["genesis_digest"] != state["genesis_digest"] or pointer["state_path"] != str(path):
             raise StateError("this prospective execution is retained history, not the current write owner")
     authority_revalidation = command == "record" and args.event_type == "authority_revalidated"
@@ -6163,12 +6086,13 @@ def necessity_operation(args: argparse.Namespace, state: dict[str, Any]) -> None
     target = necessity_context(state, target=command not in {"review-route-check", "recover-state"}
                                and not non_product_record
                                and not (command == "check" and args.operation == "execution"), runnable=runnable,
-                               stopped_read=command == "check" and args.operation in {"repair_plan", "diagnosis_read"})
+                               stopped_read=command == "check" and args.operation in {"repair_plan", "diagnosis_read"},
+                               root=root)
     if command == "recover-state":
         retained_lifecycle = ("checked" if state["state"] == "accepted" else
                               "replanned" if state["state"] == "replan_required" else None)
         necessity_task_binding(state["plan_path"], "recovering prospective execution state",
-                               retained_lifecycle=retained_lifecycle)
+                               retained_lifecycle=retained_lifecycle, root=root)
         necessity_publish(path, state)
         return
     if command == "check":
@@ -6183,25 +6107,17 @@ def necessity_operation(args: argparse.Namespace, state: dict[str, Any]) -> None
             if state["state"] != "accepted" or not state["current_work"]["accepted"]:
                 raise StateError("completion and archive require committed implementation acceptance")
             accepted = state["accepted_source_head"]
-            require_predecessor_ancestry(accepted, current_head(repository_root()))
-            committed = git_output(repository_root(), "diff", "--binary", "--full-index",
-                                   state["source_head"], accepted, "--", *plan_write_scope(state))
+            require_predecessor_ancestry(accepted, current_head(root), root=root)
+            committed = git_output(root, "diff", "--binary", "--full-index",
+                                   state["source_head"], accepted, "--", *plan_write_scope(state, root=root))
             if digest(committed) != target or state["accepted_candidate_digest"] != target:
                 raise StateError("accepted commit no longer binds the exact reviewed product")
-        elif args.operation == "repair_plan":
-            work = state["current_work"]
-            if (state["state"] != "repair_required" or not work["classification"]
-                    or work["hold"] or work["open_review"] or work["open_correction"]
-                    or not work["failure"] or work["failure"]["target_digest"] != target):
-                raise StateError("repair-plan admission requires the exact independently classified stopped failure")
         elif args.operation != "diagnosis_read":
             raise StateError("prospective boundary reconstruction requires its own requirement-preserving plan transition")
-        corrected_repair = (args.operation == "repair_plan" and
-                            necessity_repair_validation().read_correction(sys.modules[__name__], state) is not None)
-        if args.operation != "diagnosis_read" and not corrected_repair:
+        if args.operation != "diagnosis_read":
             necessity_task_binding(state["plan_path"], "authorizing prospective " + args.operation,
                                    retained_lifecycle="checked" if state["state"] == "accepted"
-                                   and args.operation in {"completion", "archive"} else None)
+                                   and args.operation in {"completion", "archive"} else None, root=root)
         return
     if state["state"] not in {"active", "diagnosis_required"} and not authority_revalidation:
         raise StateError("prospective execution is closed or requires boundary reconstruction")
@@ -6218,7 +6134,8 @@ def necessity_operation(args: argparse.Namespace, state: dict[str, Any]) -> None
         kind = "review_route_checked"
     elif command == "preflight":
         evidence = read_bounded_json(Path(args.preflight_evidence), "prospective preflight", outside_repository=True)
-        if evidence["applicable_specification_digests"] != applicable_specification_digests(state):
+        if evidence["applicable_specification_digests"] != applicable_specification_digests(state,
+                                                                                              root=root):
             raise StateError("prospective preflight does not bind current required specifications")
         if evidence["review_target_digest"] != target:
             raise StateError("prospective preflight does not bind the actual current diff")
@@ -6232,11 +6149,12 @@ def necessity_operation(args: argparse.Namespace, state: dict[str, Any]) -> None
         findings = list(review_verdict_from_manifest(manifest, receipt["reviewer_session_digest"]))
         if (findings != [s for s in REVIEW_VERDICT_SEVERITIES if s in (args.finding_severity or [])]
                 or receipt["review_target_digest"] != target or receipt["worker_receipt_digests"] != []
-                or receipt["applicable_specification_digests"] != applicable_specification_digests(state)
+                or receipt["applicable_specification_digests"] != applicable_specification_digests(state,
+                                                                                                      root=root)
                 or review_route_manifest_digest(manifest) != manifest_digest):
             raise StateError("actual reviewer verdict, target, specs or manifest disagree")
         evidence = {"receipt": receipt, "receipt_digest": canonical_digest(receipt), "manifest_digest": manifest_digest,
-                    "manifest_reference": necessity_manifest_reference(manifest, repository_root()),
+                    "manifest_reference": necessity_manifest_reference(manifest, root),
                     "finding_severities": findings, "registry_reference": state["reviewer_registry"]}
         kind = "parent_review"
         trial_event = necessity_new_event(state, args, kind, target, evidence)
@@ -6249,7 +6167,8 @@ def necessity_operation(args: argparse.Namespace, state: dict[str, Any]) -> None
         prior_review = state["current_work"]["review"]
         if prior_review:
             validate_reviewer_registry_reference(prior_review["evidence"]["registry_reference"], snapshot, exact=False)
-        necessity_task_binding(state["plan_path"], "admitting prospective reviewer evidence")
+        necessity_task_binding(state["plan_path"], "admitting prospective reviewer evidence",
+                               root=root)
         admit_reviewer_session(registry, reviewer_session_digest=receipt["reviewer_session_digest"],
             plan_digest=state["plan_digest"], run_id=state["run_id"], event_id=args.event_id,
             execution_genesis_digest=state["genesis_digest"], review_receipt_digest=canonical_digest(receipt),
@@ -6271,21 +6190,19 @@ def necessity_operation(args: argparse.Namespace, state: dict[str, Any]) -> None
         }:
             raise StateError("diagnosis_required permits only bounded read-only diagnosis evidence")
         if kind == "repair_classification":
-            necessity_repair_validation().check_authoritative(
-                sys.modules[__name__], evidence.get("repair_validation") if isinstance(evidence, dict) else None)
+            check_authoritative(evidence.get("repair_validation") if isinstance(evidence, dict) else None)
         if kind in {"focused_validation", "authoritative_validation"}:
-            necessity_validate_commands(state, evidence, kind)
+            necessity_validate_commands(state, evidence, kind, root=root)
         if kind == "implementation_accepted":
-            root = repository_root()
             head = current_head(root)
-            committed = git_output(root, "diff", "--binary", "--full-index", state["source_head"], head, "--", *plan_write_scope(state))
+            committed = git_output(root, "diff", "--binary", "--full-index", state["source_head"], head, "--", *plan_write_scope(state, root=root))
             if (evidence.get("accepted_source_head") != head or head == state["source_head"]
                     or digest(committed) != target):
                 raise StateError("accepted commit must contain the exact reviewed product target")
     else:
         raise StateError("this historical operation does not admit prospective execution")
     event = necessity_new_event(state, args, kind, target, evidence)
-    necessity_append(path, state, event)
+    necessity_append(path, state, event, root=root)
 
 
 def necessity_read_lock(path: Path):
@@ -6305,7 +6222,7 @@ def necessity_pending_work(root: Path) -> dict[str, Any]:
     reject_symlink_ancestors(index, include_target=True)
     if not index.is_file():
         raise StateError("current work has no admitted active-plan index")
-    rows = necessity_active_rows(necessity_published("docs/plan/plan.md").decode())
+    rows = necessity_active_rows(necessity_published("docs/plan/plan.md", root=root).decode())
     runnable = [row for row in rows if row[2] == "in_progress"]
     if not runnable:
         return {"plan": None, "source_head": current_head(root), "acceptance": None, "write_scope": None,
@@ -6325,8 +6242,8 @@ def necessity_pending_work(root: Path) -> dict[str, Any]:
         raise StateError("current work plan bytes are not published")
     identity = {"plan_path": path}
     return {"plan": path, "source_head": source,
-            "acceptance": plan_list_field(identity, "acceptance"),
-            "write_scope": plan_write_scope(identity),
+            "acceptance": plan_list_field(identity, "acceptance", root=root),
+            "write_scope": plan_write_scope(identity, root=root),
             "safety": NECESSITY_SAFETY,
             "current_work": None, "observed_consumption": None,
             "remaining_tasks": [line[6:] for line in text.splitlines() if line.startswith("- [ ] ")],
@@ -6343,7 +6260,8 @@ def necessity_manifest_reference(path: Path, root: Path) -> dict[str, str]:
     return {"path": relative, "retired_task": root.name}
 
 
-def necessity_resolve_manifest(reference: Any, expected: str, state: dict[str, Any]) -> Path:
+def necessity_resolve_manifest(reference: Any, expected: str, state: dict[str, Any],
+                               *, root: Path | None = None) -> Path:
     cloud_exact(reference, {"path", "retired_task"}, "maintained review locator")
     relative = Path(reference["path"])
     slug = reference["retired_task"]
@@ -6351,7 +6269,7 @@ def necessity_resolve_manifest(reference: Any, expected: str, state: dict[str, A
             or not reference["path"].startswith(".agent-logs/")
             or not isinstance(slug, str) or not ID_RE.fullmatch(slug)):
         raise StateError("maintained review locator is unsafe")
-    root = repository_root()
+    root = repository_root() if root is None else root
     roots = {root}
     for raw_record in git_output(root, "worktree", "list", "--porcelain", "-z").split(b"\0\0"):
         if not raw_record:
@@ -6383,7 +6301,7 @@ def necessity_resolve_manifest(reference: Any, expected: str, state: dict[str, A
     manifest = read_bounded_json(selected, "retained review manifest", outside_repository=False)
     bindings = {}
     seen = set()
-    for retained in (state, *necessity_prior_states(state)):
+    for retained in (state, *necessity_prior_states(state, root=root)):
         plan_path = retained["plan_path"]
         if plan_path in seen:
             continue
@@ -6392,9 +6310,9 @@ def necessity_resolve_manifest(reference: Any, expected: str, state: dict[str, A
             continue
         if (root / plan_path).exists():
             continue
-        necessity_context(retained, historical=True)
+        necessity_context(retained, historical=True, root=root)
         if retained["state"] == "replan_required":
-            transition = necessity_replan_transition(retained)
+            transition = necessity_replan_transition(retained, root=root)
             archive = root / transition["archive"]
         else:
             archives = list((root / "docs/plan/checked").glob("**/" + Path(plan_path).name))
@@ -6409,7 +6327,7 @@ def necessity_resolve_manifest(reference: Any, expected: str, state: dict[str, A
         bindings[plan_path] = {"path": relative_archive, "digest": digest(raw)}
         if retained["state"] == "replan_required":
             bindings[plan_path].update(contract=transition["contract"], contract_digest=transition["contract_digest"])
-    checker = necessity_manifest_checker()
+    checker = necessity_manifest_checker(root=root)
     for checkout in {root, checker.repository_root(selected.parent)}:
         for plan_path, binding in bindings.items():
             necessity_retained_binding(checker, checkout, plan_path, binding)
@@ -6422,184 +6340,10 @@ def necessity_resolve_manifest(reference: Any, expected: str, state: dict[str, A
     return selected
 
 
-def necessity_retirement_instruction(state: dict[str, Any], reference: Any) -> dict[str, Any]:
-    """Verify the one owner instruction bound to an execution retirement."""
-    cloud_exact(reference, {"path", "digest"}, "retirement owner instruction")
-    require_digest(reference["digest"], "retirement owner instruction")
-    path = necessity_private_destination(reference["path"], "retirement owner instruction")
-    raw = necessity_private_read(path)
-    if digest(raw) != reference["digest"]:
-        raise StateError("retirement owner instruction differs from its bound digest")
-    record = cloud_exact(cloud_json(raw), {
-        "schema_version", "record_type", "instruction",
-        "execution_genesis_digest", "plan_digest",
-    }, "retirement owner instruction")
-    if (type(record["schema_version"]) is not int or record["schema_version"] != 1
-            or record["record_type"] != RETIREMENT_INSTRUCTION_TYPE
-            or record["execution_genesis_digest"] != state["genesis_digest"]
-            or record["plan_digest"] != state["plan_digest"]):
-        raise StateError("retirement owner instruction belongs to another execution or plan")
-    cloud_text(record["instruction"], "retirement owner instruction", 400)
-    return record
 
 
-def necessity_advancement_instruction_value(reference: Any) -> dict[str, Any]:
-    """Read one advancement owner instruction and check its own shape."""
-    cloud_exact(reference, {"path", "digest"}, "advancement owner instruction")
-    require_digest(reference["digest"], "advancement owner instruction")
-    path = necessity_private_destination(reference["path"], "advancement owner instruction")
-    raw = necessity_private_read(path)
-    if digest(raw) != reference["digest"]:
-        raise StateError("advancement owner instruction differs from its bound digest")
-    record = cloud_exact(cloud_json(raw), NECESSITY_ADVANCEMENT_INSTRUCTION_KEYS,
-                         "advancement owner instruction")
-    if (type(record["schema_version"]) is not int or record["schema_version"] != 1
-            or record["record_type"] != ADVANCEMENT_INSTRUCTION_TYPE
-            or type(record["definition_version"]) is not int
-            or record["definition_version"] != ADVANCEMENT_DIGEST_VERSION
-            or not isinstance(record["anchor"], str)
-            or not re.fullmatch(r"[0-9a-f]{40}", record["anchor"])):
-        raise StateError("advancement owner instruction has an unsupported shape")
-    require_digest(record["advancement_digest"], "advancement owner instruction")
-    require_digest(record["execution_genesis_digest"], "advancement owner instruction")
-    require_digest(record["plan_digest"], "advancement owner instruction")
-    cloud_text(record["instruction"], "advancement owner instruction", 400)
-    return record
-
-
-def necessity_advancement_instruction(record: dict[str, Any], retired: dict[str, Any],
-                                      child: dict[str, Any]) -> dict[str, Any]:
-    """Verify one advancement owner instruction against its recorded bindings."""
-    value = necessity_advancement_instruction_value(record["owner_instruction"])
-    if (value["advancement_digest"] != record["advancement_digest"]
-            or value["definition_version"] != record["definition_version"]
-            or value["anchor"] != record["anchor"]
-            or value["execution_genesis_digest"] != retired["genesis_digest"]
-            or value["plan_digest"] != child["plan_digest"]):
-        raise StateError("advancement owner instruction belongs to another advancement or plan")
-    return value
-
-
-def necessity_unsettled_dispatch_claim(state: dict[str, Any], state_path: Path) -> str | None:
-    """Name a bound native dispatch claim whose effect is not yet recorded.
-
-    A dispatch claim is an undecided authority record held outside the
-    journal: while it is unsettled, the native process it authorized may
-    still start or already be running, and its result could no longer be
-    recorded after retirement. A route claim is settled only when the
-    recorded route check binds its exact packet; a claim that cannot be
-    read or attributed to another execution fails closed.
-    """
-    for claim_path in sorted(state_path.parent.glob("native-dispatch-*.json")):
-        try:
-            claim = cloud_json(necessity_private_read(claim_path))
-        except (OSError, StateError, ValueError):
-            return claim_path.name
-        if not isinstance(claim, dict) or claim.get("record_type") != "native_dispatch_claim":
-            return claim_path.name
-        if claim.get("execution_genesis_digest") != state["genesis_digest"]:
-            continue
-        recorded_path = claim.get("state_path")
-        if not isinstance(recorded_path, str) or Path(recorded_path).resolve() != state_path.resolve():
-            continue
-        if claim.get("purpose") == "route":
-            route = state["current_work"]["route"]
-            if route and route["evidence"]["probe_packet_digest"] == claim.get("packet_digest"):
-                continue
-        return claim_path.name
-    return None
-
-
-def necessity_retire_unstarted_fresh(args: argparse.Namespace, state: dict[str, Any],
-                                     policy: dict[str, Any]) -> None:
-    """Retire one unstarted fresh execution as an append-only journal record.
-
-    The ledger state value and the current-execution pointer are never
-    changed here; the successor's admission verifies this record and moves
-    the pointer for the first time. Retirement never requires the lifecycle
-    path: a path that verifies is bound as verified, and an unknown path is
-    recorded as unknown with its existence and contents unverified.
-    """
-    path = Path(args.state).absolute()
-    if args.run_id != state["run_id"]:
-        raise StateError("prospective run identity mismatch")
-    pointer = necessity_pointer(repository_root())
-    if pointer["genesis_digest"] != state["genesis_digest"] or pointer["state_path"] != str(path):
-        raise StateError("retirement applies only to the current execution")
-    if "retirement" in state:
-        raise StateError("execution is already retired")
-    if not state["prior_execution"] or not isinstance(state["prior_execution"].get("transition"), dict):
-        raise StateError("retirement requires a fresh execution whose genesis carries a transition")
-    if ({key: value for key, value in state["execution_policy"].items() if key != "commit"}
-            != {key: value for key, value in policy.items() if key != "commit"}):
-        # The only tolerated policy difference is an adopted pin
-        # advancement, proven against the published policy history.
-        necessity_repair_validation().historical_policy(sys.modules[__name__], state, policy)
-    instruction_path = necessity_private_destination(args.owner_instruction,
-                                                     "retirement owner instruction")
-    reference = {"path": str(instruction_path), "digest": args.owner_instruction_digest}
-    require_digest(reference["digest"], "retirement owner instruction")
-    necessity_retirement_instruction(state, reference)
-    counters = necessity_retirement_eligibility(state)
-    unsettled_claim = necessity_unsettled_dispatch_claim(state, path)
-    if unsettled_claim is not None:
-        raise StateError(
-            "retirement refuses while a bound native dispatch claim is unsettled: "
-            + unsettled_claim)
-    journal = Path(state["journal"]["path"])
-    if journal.stat().st_size > 64 * 1024 * 1024:
-        raise StateError("retirement journal exceeds its enumeration bound")
-    lines = journal.read_bytes().splitlines()
-    if len(lines) != state["journal"]["event_count"] + 1:
-        raise StateError("retirement journal enumeration differs from the folded ledger")
-    kind_counts: dict[str, int] = {}
-    for raw in lines[1:]:
-        parsed = cloud_json(raw)
-        kind = parsed.get("event_type") if isinstance(parsed, dict) else None
-        if kind not in RETIREMENT_BENIGN_EVENT_KINDS:
-            raise StateError("retirement requires only route or elapsed observations")
-        kind_counts[kind] = kind_counts.get(kind, 0) + 1
-    recorded = state.get("candidate_lifecycle_path")
-    supplied = getattr(args, "lifecycle_state", None)
-    if recorded is not None:
-        verified = recorded_lifecycle_path(state)
-        if supplied is not None and Path(supplied).resolve() != verified:
-            raise StateError(
-                "candidate lifecycle identity mismatch")
-        lifecycle_evidence: dict[str, Any] = {"state": "verified", "path": recorded}
-    elif supplied is not None:
-        candidate = Path(supplied)
-        if lifecycle_identity_digest(state["run_id"], candidate) \
-                != state["candidate_lifecycle_identity_digest"]:
-            raise StateError(
-                "supplied lifecycle path does not verify against the bound lifecycle identity")
-        lifecycle_evidence = {"state": "verified", "path": str(candidate.resolve())}
-    else:
-        lifecycle_evidence = {"state": "unknown", "existence": "unverified", "contents": "unverified"}
-    transition = state["prior_execution"]["transition"]
-    evidence = {
-        "owner_instruction": reference,
-        "retired_genesis_digest": state["genesis_digest"],
-        "retired_event_chain_digest": state["event_chain_digest"],
-        "eligibility": {"rules": RETIREMENT_RULES_ID, "counters": counters,
-                        "current_work_digest": canonical_digest(state["current_work"]),
-                        "writable_attempt_starts": state["writable_attempt_starts"],
-                        "event_kind_counts": kind_counts},
-        "predecessor": {"genesis_digest": state["prior_execution"]["genesis_digest"],
-                        "transition_kind": transition.get("kind"),
-                        "correspondence_digest": necessity_inherited_correspondence_digest(state)},
-        "recorded_pin": state["execution_policy"]["value"]["controller_adoption_commit"],
-        "current_pin": policy["value"]["controller_adoption_commit"],
-        "lifecycle_path": lifecycle_evidence,
-    }
-    event = necessity_new_event(state, args, RETIREMENT_EVENT_KIND, "", evidence)
-    necessity_append(path, state, event)
-    print(json.dumps({"retired": True, "genesis_digest": state["genesis_digest"],
-                      "retirement_event_digest": event["event_digest"]}, sort_keys=True))
-
-
-def necessity_current_work(args: argparse.Namespace) -> None:
-    root = repository_root()
+def necessity_current_work(args: argparse.Namespace, *, root: Path | None = None) -> None:
+    root = repository_root() if root is None else root
     policy_file = root / "docs/agent/delegation-policy.json"
     index = necessity_index(root)
     if not policy_file.exists():
@@ -6607,7 +6351,7 @@ def necessity_current_work(args: argparse.Namespace) -> None:
             raise StateError("current execution policy is missing; retained work grants no new authority")
         print("{}")
         return
-    policy = necessity_policy("docs/agent/delegation-policy.json", None, adopted=False)
+    policy = necessity_policy("docs/agent/delegation-policy.json", None, adopted=False, root=root)
     if not policy["value"]["owner_instruction"]:
         if index.exists() or policy["value"]["controller_adoption_commit"] is not None:
             raise StateError("current execution owner policy is missing or contradictory")
@@ -6620,19 +6364,19 @@ def necessity_current_work(args: argparse.Namespace) -> None:
     if selected is not None:
         with necessity_read_lock(selected) as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_SH)
+            root = repository_root()
             state = read_state(selected)
             if state["schema_version"] != NECESSITY_SCHEMA_VERSION:
                 raise StateError("current work points at history, not prospective authority")
             if not args.state and state["genesis_digest"] != pointer["genesis_digest"]:
                 raise StateError("current-work execution was replaced")
             necessity_context(state, historical=state["state"] == "accepted", runnable=state["state"] == "active",
-                              stopped_read=state["state"] == "repair_required")
-            correction = (necessity_repair_validation().read_correction(sys.modules[__name__], state)
-                          if state["state"] == "repair_required" else None)
+                              stopped_read=state["state"] == "repair_required", root=root)
             evidence_locator = None
             if state["current_work"]["review"]:
                 review_evidence = state["current_work"]["review"]["evidence"]
-                manifest_path = necessity_resolve_manifest(review_evidence["manifest_reference"], review_evidence["manifest_digest"], state)
+                manifest_path = necessity_resolve_manifest(review_evidence["manifest_reference"], review_evidence["manifest_digest"], state,
+                                                           root=root)
                 manifest = read_bounded_json(manifest_path, "retained review manifest", outside_repository=False)
                 def maintained_locator(path: Path) -> str:
                     return path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
@@ -6663,7 +6407,8 @@ def necessity_current_work(args: argparse.Namespace) -> None:
                        "assess_risk_progress_and_next_necessary_action")
         result = {"schema_version": 1, "authority": "advisory_only", "state_path": str(selected),
                   "plan": state["plan_path"], "source_head": state["source_head"], "policy": state["execution_policy"],
-                  "acceptance": plan_list_field(state, "acceptance"), "write_scope": plan_write_scope(state),
+                  "acceptance": plan_list_field(state, "acceptance", root=root),
+                  "write_scope": plan_write_scope(state, root=root),
                   "safety": policy["value"]["safety"], "current_work": work,
                   "observed_consumption": {k: work[k] + (state["prior_execution"]["cumulative_known"][k]
                       if state["prior_execution"] else 0) for k in NECESSITY_COUNTERS},
@@ -6673,14 +6418,9 @@ def necessity_current_work(args: argparse.Namespace) -> None:
                   "remaining_tasks": [line[6:] for line in task_text.splitlines() if line.startswith("- [ ] ")],
                   "unknown_historical_consumption": policy["value"]["unknown_historical_consumption"],
                   "historical_references": policy["value"]["historical_references"], "next_action": next_action}
-        retained_unfinished = necessity_retained_unfinished(state)
+        retained_unfinished = necessity_retained_unfinished(state, root=root)
         if retained_unfinished:
             result["retained_unfinished_executions"] = retained_unfinished
-        if correction is not None:
-            declared = correction["event"]["evidence"]
-            result["repair_validation_correction"] = {
-                "path": correction["path"], "digest": correction["digest"], "authority": "separate_repair_only",
-                "repair_validation": declared["corrected_validation"], "focused_validation": declared["focused_validation"]}
         if state["state"] == "accepted" and not resident.exists():
             pending = necessity_pending_work(root)
             if pending["plan"] is not None:
@@ -6711,13 +6451,15 @@ def necessity_dispatch(args: argparse.Namespace) -> bool:
         return True
     if args.command in {"init", "prepare-parent-direct"}:
         policy_path = getattr(args, "execution_policy", None)
-        default = repository_root() / "docs/agent/delegation-policy.json"
+        root = repository_root()
+        default = root / "docs/agent/delegation-policy.json"
         if not policy_path and default.exists():
-            default_policy = necessity_policy("docs/agent/delegation-policy.json", None, adopted=False)
+            default_policy = necessity_policy("docs/agent/delegation-policy.json", None, adopted=False,
+                                              root=root)
             if default_policy["value"]["owner_instruction"]:
                 policy_path = "docs/agent/delegation-policy.json"
                 args.execution_policy = policy_path
-                args.execution_policy_commit = current_head(repository_root())
+                args.execution_policy_commit = current_head(root)
         if policy_path:
             sys.dont_write_bytecode = True
             os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -6726,9 +6468,9 @@ def necessity_dispatch(args: argparse.Namespace) -> bool:
             if args.command == "prepare-parent-direct":
                 if not ID_RE.fullmatch(args.run_id):
                     raise StateError("invalid prospective run identity")
-                policy = necessity_policy(args.execution_policy, args.execution_policy_commit, adopted=True)
-                necessity_verify_control(policy)
-                root = repository_root()
+                policy = necessity_policy(args.execution_policy, args.execution_policy_commit, adopted=True,
+                                          root=root)
+                necessity_verify_control(policy, root=root)
                 plan = root / args.plan
                 reject_symlink_ancestors(plan, include_target=True)
                 source = git_output(root, "show", f"{args.source_head}:{args.plan}")
@@ -6743,10 +6485,9 @@ def necessity_dispatch(args: argparse.Namespace) -> bool:
                     raise StateError("prospective preparation destinations alias")
                 if any(destination.exists() for destination in destinations[:2]):
                     raise StateError("prospective preparation retains an existing execution")
-                necessity_task_binding(args.plan, "preparing prospective execution")
+                necessity_task_binding(args.plan, "preparing prospective execution", root=root)
                 if (getattr(args, "independent_work_evidence", None)
-                        or getattr(args, "parent_timeout_evidence", None)
-                        or getattr(args, "maintenance_correspondence", None)) and not destinations[2].exists():
+                        or getattr(args, "parent_timeout_evidence", None)) and not destinations[2].exists():
                     raise StateError("retained-source preparation must preserve its existing canonical reviewer registry")
                 if not destinations[2].exists():
                     initialize_reviewer_registry(argparse.Namespace(output=str(destinations[2])))
@@ -6758,16 +6499,15 @@ def necessity_dispatch(args: argparse.Namespace) -> bool:
                 converted.primary_invariant_digest = digest(invariant[0])
                 converted.group_permit = None
                 converted.predecessor_state = converted.predecessor_checkpoint = None
-                necessity_init(converted)
+                necessity_init(converted, root=root)
                 print(json.dumps({"schema_version": 2, "record_type": "parent_direct_execution_preparation",
                                   "ready": True, "run_id": args.run_id, "plan_path": args.plan,
                                   "execution_state": args.state, "reviewer_registry": args.reviewer_registry,
                                   "execution_policy_digest": policy["digest"], "legacy_epoch_created": False}, sort_keys=True))
                 return True
-            necessity_init(args)
+            necessity_init(args, root=root)
             return True
-        if (getattr(args, "independent_work_evidence", None) or getattr(args, "parent_timeout_evidence", None)
-                or getattr(args, "maintenance_correspondence", None)):
+        if (getattr(args, "independent_work_evidence", None) or getattr(args, "parent_timeout_evidence", None)):
             raise StateError("retained-source admission requires the adopted prospective execution policy")
         return False
     if args.command in {"continue", "continue-final", "continue-fourth-review", "resolve-owner",
@@ -6792,34 +6532,13 @@ def necessity_dispatch(args: argparse.Namespace) -> bool:
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     sys.pycache_prefix = os.devnull
     os.environ["PYTHONPYCACHEPREFIX"] = os.devnull
-    if args.command == "retire-unstarted-fresh":
-        policy = necessity_policy("docs/agent/delegation-policy.json", current_head(repository_root()), adopted=True)
-        necessity_verify_control(policy)
-        with necessity_read_lock(necessity_index(repository_root())) as index_lock, necessity_read_lock(Path(state_path)) as lock:
-            fcntl.flock(index_lock.fileno(), fcntl.LOCK_EX)
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            necessity_retire_unstarted_fresh(args, read_state(Path(state_path)), policy)
-        return True
-    if args.command == "correct-repair-validation":
-        policy = necessity_policy("docs/agent/delegation-policy.json", current_head(repository_root()), adopted=True)
-        necessity_verify_control(policy)
-        # Read-only descriptors retain the existing lock identities and bytes.
-        with necessity_read_lock(necessity_index(repository_root())) as index_lock, necessity_read_lock(Path(state_path)) as lock:
-            fcntl.flock(index_lock.fileno(), fcntl.LOCK_EX)
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            state = read_state(Path(state_path))
-            pointer = necessity_pointer(repository_root())
-            if (args.run_id != state["run_id"] or pointer["genesis_digest"] != state["genesis_digest"]
-                    or pointer["state_path"] != str(Path(state_path).absolute())):
-                raise StateError("correction source is not the exact current stopped execution")
-            necessity_repair_validation().create_correction(sys.modules[__name__], args, state)
-        return True
     readonly = args.command in {"check", "review-route-packet"}
     lock_op = necessity_read_lock if readonly else with_lock
-    with lock_op(necessity_index(repository_root())) as index_lock, lock_op(Path(state_path)) as lock:
+    root = repository_root()
+    with lock_op(necessity_index(root)) as index_lock, lock_op(Path(state_path)) as lock:
         fcntl.flock(index_lock.fileno(), fcntl.LOCK_SH if args.command in {"check", "review-route-packet"} else fcntl.LOCK_EX)
         fcntl.flock(lock.fileno(), fcntl.LOCK_SH if args.command in {"check", "review-route-packet"} else fcntl.LOCK_EX)
-        necessity_operation(args, read_state(Path(state_path)))
+        necessity_operation(args, read_state(Path(state_path)), root=root)
     return True
 
 def core_parser() -> argparse.ArgumentParser:
@@ -6860,10 +6579,6 @@ def core_parser() -> argparse.ArgumentParser:
     init.add_argument("--execution-policy-commit")
     init.add_argument("--independent-work-evidence")
     init.add_argument("--parent-timeout-evidence")
-    init.add_argument("--maintenance-correspondence")
-    init.add_argument("--maintenance-correspondence-digest")
-    init.add_argument("--advancement-instruction")
-    init.add_argument("--advancement-instruction-digest")
     record = sub.add_parser("record")
     record.add_argument("state")
     record.add_argument("--run-id", required=True)
@@ -6924,21 +6639,6 @@ def core_parser() -> argparse.ArgumentParser:
     prepare.add_argument("--execution-policy-commit")
     prepare.add_argument("--independent-work-evidence")
     prepare.add_argument("--parent-timeout-evidence")
-    prepare.add_argument("--maintenance-correspondence")
-    prepare.add_argument("--maintenance-correspondence-digest")
-    retire = sub.add_parser("retire-unstarted-fresh")
-    retire.add_argument("state")
-    retire.add_argument("--run-id", required=True)
-    retire.add_argument("--event-id", required=True)
-    retire.add_argument("--owner-instruction", required=True)
-    retire.add_argument("--owner-instruction-digest", required=True)
-    retire.add_argument("--lifecycle-state")
-    retire.add_argument("--elapsed-seconds", type=float, default=0.0)
-    correction = sub.add_parser("correct-repair-validation")
-    correction.add_argument("state")
-    correction.add_argument("--run-id", required=True)
-    correction.add_argument("--event-id", required=True)
-    correction.add_argument("--source-worktree", required=True)
     recover = sub.add_parser("recover-state")
     recover.add_argument("state")
     recover.add_argument("--run-id", required=True)

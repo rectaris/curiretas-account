@@ -56,6 +56,10 @@ ALLOWED_TRACKED_DELETIONS = {
     # loads it as a published-only dependency in generated projects.
     ".project-agent-workflow/scripts/run-parallel-plans.py",
     ".project-agent-workflow/scripts/run-sandboxed-plan-worker.py",
+    # repair_validation.py was retired by the template in Issue #125
+    # PR-2: its retained functions moved into execution-state-core.py,
+    # so a Copier update deletes it from generated projects.
+    ".project-agent-workflow/scripts/repair_validation.py",
     ".project-agent-workflow/scripts/verify-parallel-plan-sessions.py",
     ".agents/skills/plan-archive/SKILL.md",
     # Managed sequential plan-execution chain retired in stage D-4

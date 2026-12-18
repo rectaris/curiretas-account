@@ -85,9 +85,19 @@ def inventory(scripts: Path) -> tuple:
              prefix + "check-external-service-policy.py", "docs/agent/external-services.yaml"]
     paths += [common + name for name in ("pr_review_repair.py", "pr_review_intake.py",
               "parent_authority.py", "process_runtime.py", "native_review_execution.py", "worker_backends.py", "sandbox_runtime.py",
-              "worktree_guard.py", "repair_validation.py")]
+              "worktree_guard.py")]
     paths += [prefix + name for name in ("execution-state-core.py", "check-agent-log-manifest.py",
               "plan_validation_commands.py")]
+    # The repair-validation library retired with the plan machinery
+    # (Issue #125): the live core no longer carries it, so it leaves
+    # the closure. An era core identified by ERA_CORE_DIGEST still
+    # loads it as part of its control set, so for that core the file
+    # stays required below — a missing file fails inventory
+    # construction instead of silently narrowing the closure. The
+    # selection reads the same core bytes the manifest binds.
+    core_bytes = read_regular(root / (prefix + "execution-state-core.py"), 2 * 1024 * 1024)
+    if digest(core_bytes) == ERA_CORE_DIGEST:
+        paths.append(common + "repair_validation.py")
     paths += ([prefix + "agent_log_manifest.py", ".project-agent-workflow/docs/agent/spec-index.yaml"]
               if installed else ["template/.project-agent-workflow/scripts/agent_log_manifest.py",
                                  "template/.project-agent-workflow/scripts/check-agent-log-manifest.py",
