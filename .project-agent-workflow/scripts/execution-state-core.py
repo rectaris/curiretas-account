@@ -29,7 +29,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from types import ModuleType
+from types import CodeType, ModuleType
 from typing import Any
 
 SCHEMA_VERSION = 6
@@ -4178,6 +4178,23 @@ def necessity_control_paths(root: Path) -> list[tuple[str, Path]]:
     return paths
 
 
+# The most recent compiled code object per published-module filename.
+# Fetching and verifying the adopted bytes happens on every call; only the
+# pure compile step is reused, and only when the verified bytes are
+# byte-for-byte identical to the bytes that produced the cached code object.
+# A failed compile is never cached, so the same failure repeats next time.
+_PUBLISHED_MODULE_CODE_CACHE: dict[str, tuple[bytes, CodeType]] = {}
+
+
+def _published_module_code(raw: bytes, filename: str) -> CodeType:
+    cached = _PUBLISHED_MODULE_CODE_CACHE.get(filename)
+    if cached is not None and cached[0] == raw:
+        return cached[1]
+    code = compile(raw, filename, "exec")
+    _PUBLISHED_MODULE_CODE_CACHE[filename] = (raw, code)
+    return code
+
+
 def necessity_published_module(path: Path, name: str, *, data_root: Path | None = None) -> ModuleType:
     root = repository_root()
     policy = necessity_policy("docs/agent/delegation-policy.json", None, adopted=False)
@@ -4236,7 +4253,7 @@ def necessity_published_module(path: Path, name: str, *, data_root: Path | None 
     sys.modules[name] = module
     # Select trusted published code before choosing the repository data it reads.
     with (contextlib.chdir(data_root) if data_root is not None else contextlib.nullcontext()):
-        exec(compile(raw, str(path), "exec"), module.__dict__)
+        exec(_published_module_code(raw, str(path)), module.__dict__)
     return module
 
 
