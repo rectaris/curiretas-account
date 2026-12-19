@@ -86,6 +86,7 @@ DIMENSIONS = (
     ("declared_model", "model"),
     ("instructions", "instructions"),
     ("harness", "harness"),
+    ("provider", "provider"),
     ("context_policy", "context_policy"),
     ("tool_policy", "tool_policy"),
     ("subagent_topology", "subagent_topology"),
@@ -374,12 +375,50 @@ def parse_reasoning_settings(value: Any, label: str) -> dict[str, Any]:
 
 
 def parse_runtime(value: Any, label: str) -> dict[str, Any]:
-    if not isinstance(value, dict) or set(value) != {"cli_version", "tool_versions"}:
+    # Records frozen before the harness CLI name was split out of the
+    # version string carry no cli_name; they keep their original shape so
+    # their declared digests still recompute exactly.
+    if not isinstance(value, dict) or set(value) not in (
+        {"cli_version", "tool_versions"},
+        {"cli_name", "cli_version", "tool_versions"},
+    ):
         raise ComparisonError(f"{label} has an invalid exact field shape")
-    return {
-        "cli_version": require_text(value["cli_version"], f"{label} cli_version"),
-        "tool_versions": require_version_map(value["tool_versions"], f"{label} tool_versions"),
-    }
+    parsed: dict[str, Any] = {}
+    if "cli_name" in value:
+        parsed["cli_name"] = require_text(value["cli_name"], f"{label} cli_name")
+    parsed["cli_version"] = require_text(value["cli_version"], f"{label} cli_version")
+    parsed["tool_versions"] = require_version_map(value["tool_versions"], f"{label} tool_versions")
+    return parsed
+
+
+def parse_observed_runtime(value: Any, label: str) -> dict[str, Any]:
+    """Parse one observed runtime, with or without the split CLI name."""
+
+    if not isinstance(value, dict) or "cli_name" not in value:
+        return parse_status_value(
+            value, label, {"cli_version": require_text, "tool_versions": require_version_map}
+        )
+    return parse_status_value(
+        value,
+        label,
+        {
+            "cli_name": require_text,
+            "cli_version": require_text,
+            "tool_versions": require_version_map,
+        },
+    )
+
+
+def runtime_matches(observed: dict[str, Any], declared: dict[str, Any]) -> bool:
+    """An observed runtime matches its declaration on every recorded field."""
+
+    if observed.get("cli_version") != declared.get("cli_version"):
+        return False
+    if observed.get("tool_versions") != declared.get("tool_versions"):
+        return False
+    if "cli_name" in declared and observed.get("cli_name") != declared["cli_name"]:
+        return False
+    return True
 
 
 def parse_configuration(value: Any, slot: str) -> dict[str, Any]:
@@ -595,7 +634,13 @@ def canonical_digest(value: Any) -> str:
 def parse_dimensions(value: Any, label: str) -> dict[str, Any]:
     """Parse the declared dimensions that make up one named configuration."""
 
-    payload = require_exact_keys(value, DIMENSION_KEYS, label)
+    # Records frozen before the provider dimension existed carry no
+    # provider key; they keep their original shape so their declared
+    # digests still recompute exactly, and classify as before.
+    if isinstance(value, dict) and "provider" not in value:
+        payload = require_exact_keys(value, DIMENSION_KEYS - {"provider"}, label)
+    else:
+        payload = require_exact_keys(value, DIMENSION_KEYS, label)
     harness = require_exact_keys(payload["harness"], HARNESS_KEYS, f"{label} harness")
     instructions = require_exact_keys(
         payload["instructions"], INSTRUCTIONS_KEYS, f"{label} instructions"
@@ -610,7 +655,7 @@ def parse_dimensions(value: Any, label: str) -> dict[str, Any]:
         asset_digests,
         f"{label} instructions instruction_asset_order",
     )
-    return {
+    dimensions = {
         # Backend and runtime form one dimension: changing the backend always
         # changes the runtime that executes it.
         "harness": {
@@ -650,6 +695,9 @@ def parse_dimensions(value: Any, label: str) -> dict[str, Any]:
             f"{label} environment_configuration_digest",
         ),
     }
+    if "provider" in payload:
+        dimensions["provider"] = require_text(payload["provider"], f"{label} provider")
+    return dimensions
 
 
 def parse_named_configuration(value: Any, index: int) -> dict[str, Any]:
@@ -697,7 +745,9 @@ def classify_pair(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]
     """Classify a pair by the exact set of declared dimensions that differ."""
 
     differing = [
-        name for name, _axis in DIMENSIONS if left["dimensions"][name] != right["dimensions"][name]
+        name
+        for name, _axis in DIMENSIONS
+        if left["dimensions"].get(name) != right["dimensions"].get(name)
     ]
     if not differing:
         return {
@@ -1226,14 +1276,7 @@ def parse_observation_body(
                 ),
             },
         ),
-        "observed_runtime": parse_status_value(
-            record["observed_runtime"],
-            "observed_runtime",
-            {
-                "cli_version": require_text,
-                "tool_versions": require_version_map,
-            },
-        ),
+        "observed_runtime": parse_observed_runtime(record["observed_runtime"], "observed_runtime"),
         "instruction_loading": parse_instruction_loading(record["instruction_loading"]),
         "outcome": outcome,
         "quality": quality,
@@ -1511,8 +1554,7 @@ def summarize_slot(
             1
             for r in records
             if r["observed_runtime"]["status"] == "observed"
-            and r["observed_runtime"]["cli_version"] == declared_runtime["cli_version"]
-            and r["observed_runtime"]["tool_versions"] == declared_runtime["tool_versions"]
+            and runtime_matches(r["observed_runtime"], declared_runtime)
         ),
         "declared_reasoning_confirmed": sum(
             1
@@ -1554,6 +1596,7 @@ def require_controlled_observations(
     if left_runtime["status"] == "observed" and right_runtime["status"] == "observed":
         if (
             left_runtime["cli_version"] != right_runtime["cli_version"]
+            or left_runtime.get("cli_name") != right_runtime.get("cli_name")
             or left_runtime["tool_versions"] != right_runtime["tool_versions"]
         ):
             raise ComparisonError(
@@ -1596,6 +1639,7 @@ def require_named_controlled_observations(
         and right_runtime["status"] == "observed"
         and (
             left_runtime["cli_version"] != right_runtime["cli_version"]
+            or left_runtime.get("cli_name") != right_runtime.get("cli_name")
             or left_runtime["tool_versions"] != right_runtime["tool_versions"]
         )
     ):
@@ -1761,6 +1805,13 @@ def build_comparison(
             evidence_blockers.append("cost_coverage_incomplete")
         if summary["human_interventions"]["observation_count"] < summary["runs_total"]:
             evidence_blockers.append("intervention_coverage_incomplete")
+    if axis == "provider":
+        # No observation records which provider actually served a run, and
+        # the runner executes whatever its backend configuration selects
+        # regardless of the declared provider. A declared provider change
+        # is therefore never confirmed, so it can never become adoption
+        # evidence until a provider observation exists.
+        evidence_blockers.append("provider_not_confirmed")
     if axis == "instructions":
         for summary in (baseline, candidate):
             if summary["instruction_loading_observed"] < summary["runs_total"]:
@@ -2181,10 +2232,7 @@ def _baseline_snapshot(report: dict[str, Any]) -> dict[str, Any]:
                     judgment["grading_identity"], case_id, "report grading_identity",
                 )
         observed_model = parse_observed_model(row["observed_model"])
-        runtime = parse_status_value(
-            row["observed_runtime"], "report runtime",
-            {"cli_version": require_text, "tool_versions": require_version_map},
-        )
+        runtime = parse_observed_runtime(row["observed_runtime"], "report runtime")
         loading = require_exact_keys(row["instruction_loading"], {"status", "host_instructions"}, "report instruction loading")
         require_choice(loading["status"], ("observed", "not_observed"), "report loading status")
         require_choice(loading["host_instructions"], ("known", "unknown"), "report host instructions")
@@ -2199,9 +2247,8 @@ def _baseline_snapshot(report: dict[str, Any]) -> dict[str, Any]:
             "model_confirmed": observed_model["status"] == "observed" and (
                 not named or observed_model["identity"] == declared["declared_model"]
             ),
-            "runtime_confirmed": runtime["status"] == "observed" and {
-                name: runtime[name] for name in ("cli_version", "tool_versions")
-            } == declared["runtime"],
+            "runtime_confirmed": runtime["status"] == "observed"
+            and runtime_matches(runtime, declared["runtime"]),
             "loading_observed": loading["status"] == "observed",
             "host_unknown": loading["host_instructions"] == "unknown",
             "elapsed": parse_status_value(row["elapsed_seconds"], "report elapsed", {"value": require_bounded_elapsed}),
