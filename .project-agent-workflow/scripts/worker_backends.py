@@ -401,7 +401,10 @@ class CodexBackend(WorkerBackend):
     """Build the Codex CLI command the sandboxed runner executes inside Bubblewrap.
 
     Bubblewrap supplies the isolation, so Codex's own sandbox and approvals
-    are bypassed and user configuration is ignored.
+    are bypassed and user configuration is ignored. The launch is not
+    ephemeral: the session rollout Codex writes into the staged CODEX_HOME
+    is how the evaluation runner observes the model and reasoning effort
+    the CLI resolved, and the scratch holding it is removed at teardown.
     """
 
     backend_id = CODEX_BACKEND_ID
@@ -423,7 +426,6 @@ class CodexBackend(WorkerBackend):
             "exec",
             "--dangerously-bypass-approvals-and-sandbox",
             "--ignore-user-config",
-            "--ephemeral",
             "--model",
             model,
             "--skip-git-repo-check",
