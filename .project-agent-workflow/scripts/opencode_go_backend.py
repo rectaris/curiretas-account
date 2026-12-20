@@ -152,7 +152,7 @@ API_FAILURE_CODES = frozenset({
 })
 _V2_EVENT_TYPES = frozenset({
     "server.connected", "project.updated", "integration.updated", "provider.updated",
-    "model.updated", "agent.updated", "command.updated", "skill.updated",
+    "model.updated", "agent.updated", "command.updated", "skill.updated", "catalog.updated",
     "websearch.updated", "reference.updated", "plugin.updated",
     "session.created", "session.inbox.enqueued", "session.inbox.delivered",
     "session.execution.started", "session.execution.succeeded", "session.execution.failed",
@@ -471,8 +471,9 @@ class _V2Client:
             connection.close()
 
     def run(self) -> str:
-        info = self.request("GET", "/api/info")
-        _require_native(isinstance(info, dict) and info.get("version") == self.metadata["version"],
+        health = self.request("GET", "/api/health")
+        _require_native(isinstance(health, dict) and health.get("healthy") is True
+                        and health.get("version") == self.metadata["version"],
                         "model_drift")
         self.reader = threading.Thread(target=self.consume_events, daemon=True)
         self.reader.start()
@@ -504,7 +505,7 @@ class _V2Client:
                         and item.get("type") == "user" and item.get("delivery") == "steer"
                         and isinstance(item.get("payload"), dict)
                         and item["payload"].get("text") == self.metadata["prompt"])
-        self.request("POST", "/api/experimental/session/" + identifier + "/wait", expected=204)
+        self.request("POST", prefix + "/wait", expected=204)
         _require_native(self.terminal.wait(self.remaining()), "timeout")
         self.remaining()
         messages: list[dict[str, Any]] = []
