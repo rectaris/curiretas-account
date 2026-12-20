@@ -2,6 +2,9 @@
 
 This file defines the project-owned authentication and session boundary.
 
+The per-entrypoint table of conditions, results, external calls, and data
+writes for every Worker entrypoint is in `docs/worker-entrypoints.md`.
+
 ## Concrete Records
 
 - An account record identifies one Curiretas user independently of any login provider.

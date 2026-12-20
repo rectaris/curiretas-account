@@ -103,6 +103,26 @@ describe("account session Worker", () => {
     expect(response.headers.has("Set-Cookie")).toBe(false);
   });
 
+  // W15: unknown paths below /auth/
+  it("returns 404 for unknown paths below /auth/ (W15)", async () => {
+    const response = await dispatch(
+      new IncomingRequest("http://localhost/auth/unknown"),
+    );
+
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe("Not Found\n");
+  });
+
+  // W16: paths outside /auth/ are handed to ASSETS
+  it("serves the account page through ASSETS with security headers (W16)", async () => {
+    const response = await dispatch(new IncomingRequest("http://localhost/"));
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("Curiretasアカウント");
+    expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+  });
+
   it("does not expose development login away from loopback", async () => {
     const response = await dispatch(
       new IncomingRequest("https://accounts.curiretas.com/auth/dev/login", {

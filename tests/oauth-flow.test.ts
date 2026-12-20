@@ -302,6 +302,40 @@ describe("Google OIDC and cross-host handoff", () => {
     expect(identityCount?.count).toBe(1);
   });
 
+  // W04: GET /auth/google/login
+  it("starts Google login through the exact provider login path (W04)", async () => {
+    const fake = createFakeProvider();
+    const worker = createAccountWorker({ google: fake.provider });
+    const response = await worker.fetch(
+      new IncomingRequest("https://accounts.curiretas.com/auth/google/login"),
+      oauthEnv,
+    );
+    expect(response.status).toBe(302);
+    const providerLocation = response.headers.get("Location");
+    if (!providerLocation) throw new Error("Expected provider redirect.");
+    expect(new URL(providerLocation).origin).toBe(
+      "https://accounts.google.test",
+    );
+    const state = new URL(providerLocation).searchParams.get("state");
+    if (!state) throw new Error("Expected OAuth state.");
+    const attempt = await env.DB.prepare(
+      `SELECT provider, purpose, user_id
+       FROM oauth_login_attempts
+       WHERE state_hash = ?1`,
+    )
+      .bind(await hashSessionToken(state))
+      .first<{
+        provider: string;
+        purpose: string;
+        user_id: string | null;
+      }>();
+    expect(attempt).toEqual({
+      provider: "google",
+      purpose: "login",
+      user_id: null,
+    });
+  });
+
   it("rejects return targets outside the gakumastool path", async () => {
     const worker = createAccountWorker({
       google: createFakeProvider().provider,
@@ -587,6 +621,63 @@ describe("multi-provider login and account linking", () => {
       },
       linkedProviders: ["discord"],
     });
+  });
+
+  // W06: POST /auth/google/link
+  it("starts Google linking through the exact provider link path (W06)", async () => {
+    const google = createFakeProvider();
+    const worker = createAccountWorker({ google: google.provider });
+
+    const googleLogin = await worker.fetch(
+      new IncomingRequest("https://curiretas.com/auth/login"),
+      oauthEnv,
+    );
+    const googleAuthorization = googleLogin.headers.get("Location");
+    if (!googleAuthorization) throw new Error("Expected Google redirect.");
+    const googleState = new URL(googleAuthorization).searchParams.get("state");
+    if (!googleState) throw new Error("Expected Google state.");
+    const googleCallback = new URL(oauthEnv.GOOGLE_REDIRECT_URI);
+    googleCallback.searchParams.set("code", "valid-code");
+    googleCallback.searchParams.set("state", googleState);
+    const googleCallbackResponse = await worker.fetch(
+      new IncomingRequest(googleCallback),
+      oauthEnv,
+    );
+    const accountCookie = readCookie(googleCallbackResponse);
+
+    const linkResponse = await worker.fetch(
+      new IncomingRequest("https://accounts.curiretas.com/auth/google/link", {
+        method: "POST",
+        headers: {
+          Cookie: accountCookie,
+          Origin: "https://accounts.curiretas.com",
+        },
+      }),
+      oauthEnv,
+    );
+    expect(linkResponse.status).toBe(303);
+    const linkAuthorization = linkResponse.headers.get("Location");
+    if (!linkAuthorization) throw new Error("Expected Google redirect.");
+    const linkState = new URL(linkAuthorization).searchParams.get("state");
+    if (!linkState) throw new Error("Expected Google link state.");
+    const linkAttempt = await env.DB.prepare(
+      `SELECT provider, purpose, user_id, return_path
+       FROM oauth_login_attempts
+       WHERE state_hash = ?1`,
+    )
+      .bind(await hashSessionToken(linkState))
+      .first<{
+        provider: string;
+        purpose: string;
+        user_id: string | null;
+        return_path: string | null;
+      }>();
+    expect(linkAttempt).toMatchObject({
+      provider: "google",
+      purpose: "link",
+      return_path: null,
+    });
+    expect(linkAttempt?.user_id).toBeTruthy();
   });
 
   it("links one Discord identity, preserves the login marker, and protects the final identity", async () => {
