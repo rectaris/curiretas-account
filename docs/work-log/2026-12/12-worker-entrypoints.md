@@ -1,7 +1,7 @@
 # Worker の入口ごとに、条件と結果と外部への働きかけを表にし、テストとそろえた
 
 - Issue: #12（https://github.com/rectaris/curiretas-account/issues/12）
-- プルリクエスト: （作成後に追記）
+- プルリクエスト: #16（https://github.com/rectaris/curiretas-account/pull/16）
 - 完了日: 2026-12-20
 - 結果: 完了
 - 記録の種別: 通常
@@ -26,7 +26,7 @@
 - 行った検証（コマンド）: `npx vitest run tests/oauth-flow.test.ts tests/session.test.ts`（対象テスト）、`npm run verify`（型チェック・lint・全テスト・ローカル D1 への移行・ビルドとデプロイの dry-run）、`git diff --check`
 - 結果: 対象テスト22件合格（追加した4件を含む）。`npm run verify` 合格（全テスト47件合格を含む）。`git diff --check` は問題なし。
 - 確認した版: 土台 main の先頭 `37964dad75b5e49c926eb1ee8b4f44074e7eab82` に、このプルリクエストの変更を重ねた版
-- CI: プルリクエストのチェックで確認する（この記録の作成時点では未作成）
+- CI: プルリクエスト #16 のチェックで確認する（この記録の作成時点では実行待ち）
 - 行っていない検証と、その理由: 本番で ASSETS が同じ経路を通ることの確認は、この Issue の範囲外のため行っていない。W16 のテストで確かめられるのは、テスト環境での資産の応答とセキュリティヘッダーまでである。なお対象テストを資産ビルドなしで直接実行すると W16 が404で不合格になるが、これは資産が作られていないためであり、`npm run build:web` の後と `npm run verify`（pretest で資産が作られる）では合格する。
 
 ## 影響と、問題が起きたときに戻す方法
