@@ -240,9 +240,12 @@ def _audit_v2_history(
 ) -> str:
     """Bind a fresh input to settled tools, final text and its durable terminal.
 
-    In native V2, wait discards execution failures. The unfiltered timeline's
-    typed idle record is projected transactionally from the terminal event;
-    neither HTTP 204 nor an assistant-only query establishes completion.
+    In native V2, wait discards execution failures, and neither HTTP 204 nor
+    an assistant-only query establishes completion. Completion rests on the
+    unfiltered timeline's durable terminal event alone: exactly one
+    session.execution.succeeded in an unbroken durable sequence. The
+    installed server's message list carries no record projected from that
+    event, so the audit must not require one there.
     """
     model = {"providerID": PROVIDER_ID, "id": metadata["model"], "variant": "default"}
     terminals = []
@@ -297,15 +300,11 @@ def _audit_v2_history(
     position = messages.index(users[0])
     _require_native(position == 0)
     interval = messages[position + 1:]
-    _require_native(len(interval) >= 2, "truncated_stream")
-    terminal = interval[-1]
-    _require_native(terminal.get("type") == "idle" and terminal.get("outcome") == "succeeded"
-                    and terminal.get("id") == terminals[0]["id"].replace("evt_", "msg_", 1),
-                    "truncated_stream")
-    assistant_ids = {message["id"] for message in interval[:-1]}
+    _require_native(len(interval) >= 1, "truncated_stream")
+    assistant_ids = {message["id"] for message in interval}
     _require_native(set(step_models) == assistant_ids and set(step_finishes) == assistant_ids,
                     "truncated_stream")
-    for assistant in interval[:-1]:
+    for assistant in interval:
         _require_native(assistant.get("type") == "assistant", "tool_error")
         _require_native(assistant.get("model") == model, "model_drift")
         _require_native(step_models[assistant["id"]] == model, "model_drift")
@@ -331,7 +330,7 @@ def _audit_v2_history(
                             and isinstance(state.get("content"), list) and bool(state["content"])
                             and isinstance(timing, dict)
                             and type(timing.get("completed")) in (int, float), "tool_error")
-    final = interval[-2]
+    final = interval[-1]
     _require_native(final["finish"] == "stop", "truncated_stream")
     answer = "".join(part["text"] for part in final["content"] if part["type"] == "text")
     # Evaluation observes a structurally audited completion before its semantic
@@ -615,17 +614,25 @@ class BackendUnavailable(RuntimeError):
     """Raised when the runtime, sandbox or binary cannot be admitted."""
 
 
-def _validated_cache_files(value: Any) -> tuple[tuple[str, bytes], ...]:
-    """Admit immutable parent bytes, never a host cache directory."""
+def _validated_cache_files(value: Any) -> tuple[tuple[str, bytes, bool], ...]:
+    """Admit immutable parent bytes, never a host cache directory.
+
+    Entries are (path, bytes) pairs or (path, bytes, executable) triples; a
+    pair means not executable. The result is normalized to triples.
+    """
     if type(value) is not tuple or not 1 <= len(value) <= BACKENDS.MAX_INPUT_PATHS:
         raise ConfigurationError("cache snapshot must contain between 1 and 64 files")
     names: set[str] = set()
     directories: set[str] = set()
     total = 0
+    normalized: list[tuple[str, bytes, bool]] = []
     for item in value:
-        if type(item) is not tuple or len(item) != 2:
-            raise ConfigurationError("cache snapshot entries must be path/bytes pairs")
-        name, data = item
+        if type(item) is not tuple or len(item) not in (2, 3):
+            raise ConfigurationError("cache snapshot entries must be path/bytes pairs or triples")
+        name, data = item[0], item[1]
+        executable = item[2] if len(item) == 3 else False
+        if type(executable) is not bool:
+            raise ConfigurationError("cache snapshot executable flag must be a boolean")
         try:
             BACKENDS.normalize_input_path(name)
         except BACKENDS.ReadOnlyInputError as exc:
@@ -637,7 +644,7 @@ def _validated_cache_files(value: Any) -> tuple[tuple[str, bytes], ...]:
         parts = name.split("/")
         if len(parts) > 17:
             raise ConfigurationError("cache snapshot exceeds 16 directory levels")
-        if type(data) is not bytes or len(data) > BACKENDS.MAX_INPUT_FILE_BYTES:
+        if type(data) is not bytes or len(data) > BACKENDS.MAX_SNAPSHOT_FILE_BYTES:
             raise ConfigurationError("cache snapshot file must be bytes within the file limit")
         total += len(data)
         if total > BACKENDS.MAX_SNAPSHOT_BYTES:
@@ -646,9 +653,10 @@ def _validated_cache_files(value: Any) -> tuple[tuple[str, bytes], ...]:
         directories.update("/".join(parts[:end]) for end in range(1, len(parts)))
         if len(names) + len(directories) > 512:
             raise ConfigurationError("cache snapshot exceeds 512 entries")
+        normalized.append((name, data, executable))
     if any(name in directories for name in names):
         raise ConfigurationError("cache snapshot has conflicting file/directory paths")
-    return value
+    return tuple(normalized)
 
 
 def _remove_private_tree(path: Path) -> bool:
@@ -1366,7 +1374,7 @@ class OpenCodeGoBackend(BACKENDS.ReadOnlyBackend):
         snapshot: Any,
         *,
         cancel: threading.Event | None = None,
-        cache_files: tuple[tuple[str, bytes], ...] | None = None,
+        cache_files: tuple[tuple[str, bytes] | tuple[str, bytes, bool], ...] | None = None,
         resource_limits: dict[str, int] | None = None,
         resource_controller_digest: str | None = None,
     ) -> dict[str, Any]:
@@ -1411,10 +1419,13 @@ class OpenCodeGoBackend(BACKENDS.ReadOnlyBackend):
             if cache_entries is not None:
                 cache = private / "cache"
                 cache.mkdir(mode=0o700)
-                for name, data in cache_entries:
+                for name, data, executable in cache_entries:
                     target = cache / name
                     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                    descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                    descriptor = os.open(
+                        target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                        0o700 if executable else 0o600,
+                    )
                     with os.fdopen(descriptor, "wb") as stream:
                         stream.write(data)
             socket_directory = private / "relay"
