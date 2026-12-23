@@ -571,6 +571,11 @@ class TransportResult:
     upstream_response_bytes: int
     elapsed_seconds: float
     limits: dict[str, Any]
+    # (sent, response started, finished) offsets per forwarded request,
+    # in seconds from the transport's start. A milestone that never
+    # happened (no response, or no finish after a failed send) is None,
+    # so a failed request stays visible instead of being dropped.
+    request_timings: tuple[tuple[float, float | None, float | None], ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -687,6 +692,10 @@ class _RelayState:
         self.upstream_requests = 0
         self.rejected_requests = 0
         self.response_bytes = 0
+        # Per-request (sent, response started, finished) offsets from the
+        # transport's start, for the evaluation timeline. Only offsets are
+        # kept: no headers, bodies or credentials are ever recorded here.
+        self.request_timings: list[tuple[float, float | None, float | None]] = []
         self._status = STATUS_NOT_STARTED
         self._detail = ""
         # A send cannot be recalled once it starts, so the terminal verdict and
@@ -835,6 +844,23 @@ class _RelayState:
                     code=STATUS_RESPONSE_BUDGET_EXCEEDED,
                 )
 
+    def record_request_timing(
+        self, sent: float, responded: float | None, finished: float | None
+    ) -> None:
+        """Keep one forwarded request's offsets from the transport start.
+
+        A milestone that never happened stays None, so a request whose
+        send or response failed is recorded as unfinished rather than
+        dropped from the timeline.
+        """
+
+        with self._lock:
+            self.request_timings.append((
+                round(sent - self._started, 3),
+                round(responded - self._started, 3) if responded is not None else None,
+                round(finished - self._started, 3) if finished is not None else None,
+            ))
+
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             return {
@@ -844,6 +870,7 @@ class _RelayState:
                 "upstream_request_count": self.upstream_requests,
                 "rejected_request_count": self.rejected_requests,
                 "upstream_response_bytes": self.response_bytes,
+                "request_timings": list(self.request_timings),
             }
 
 
@@ -1152,6 +1179,9 @@ class _RelayHandler(http.server.BaseHTTPRequestHandler):
             with contextlib.suppress(Exception):
                 connection.close()
             raise
+        sent_at = time.monotonic()
+        responded_at: float | None = None
+        timing_recorded = False
         try:
             # Only the content headers survive the boundary. The credential is
             # added here and nowhere else, so no downstream header can reach
@@ -1182,7 +1212,23 @@ class _RelayHandler(http.server.BaseHTTPRequestHandler):
                     f"the upstream inference request did not complete: {type(error).__name__}",
                     code=STATUS_UPSTREAM_UNAVAILABLE,
                 ) from None
-            self._relay_response(response)
+            responded_at = time.monotonic()
+            try:
+                self._relay_response(response)
+            finally:
+                # Record on success and on failure alike: a response
+                # that started is finished at this point either way, and
+                # dropping the timing would hide exactly the timeout
+                # and error cases the timeline exists to explain.
+                state.record_request_timing(sent_at, responded_at, time.monotonic())
+                timing_recorded = True
+        except BaseException:
+            if not timing_recorded:
+                # The send or the response wait failed before any
+                # response started: keep the request as started but
+                # unfinished (response and finish milestones are None).
+                state.record_request_timing(sent_at, None, None)
+            raise
         finally:
             relay.forget_upstream(connection)
             with contextlib.suppress(Exception):
@@ -1720,6 +1766,14 @@ class InferenceTransport:
             upstream_response_bytes=int(snapshot["upstream_response_bytes"]),
             elapsed_seconds=round(self._relay.state.elapsed, 3),
             limits=self._relay.limits.to_dict(),
+            request_timings=tuple(
+                (
+                    float(sent),
+                    float(responded) if responded is not None else None,
+                    float(finished) if finished is not None else None,
+                )
+                for sent, responded, finished in snapshot["request_timings"]
+            ),
         )
 
     def close(self) -> TransportResult:
