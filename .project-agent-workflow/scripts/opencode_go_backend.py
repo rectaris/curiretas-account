@@ -1519,6 +1519,11 @@ class OpenCodeGoBackend(BACKENDS.ReadOnlyBackend):
             receipt = self.evaluation_process_record(outcome, returncode, stdout)
             if resource_record is not None:
                 receipt["resources"] = resource_record
+            if result.request_timings:
+                # The relay's per-request offsets, for the evaluation
+                # timeline. Offsets only: no request or response content
+                # ever crosses this boundary.
+                receipt["request_timings"] = [list(timing) for timing in result.request_timings]
             self.evaluation_observer(receipt)
         code, detail, answer = self._classify(outcome, returncode, stdout, result, snapshot)
         return BACKENDS.evidence_record(
