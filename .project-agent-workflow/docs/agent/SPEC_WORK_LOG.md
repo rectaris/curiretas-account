@@ -81,6 +81,14 @@ Work that ends without a merge (cancelled or withdrawn) still gets a completion 
 Submit the record alone in a small documentation pull request, state `cancelled` as the result, and record the reason.
 No work item ends without a record.
 
+### Delegated-write trial acceptance records
+
+A delegated-write trial (see `docs/agent/SPEC_ORCHESTRATION.md`) is carried by its work-item Issue plus one machine-readable acceptance record, not by a numbered plan and not by the completion record.
+
+- Path: `docs/agent/delegated-write-trials/<issue-number>-<slug>.json`. The record enters `main` through an ordinary pull request before the trial starts; the owner's trial approval names the record's blob, the execution base, and the profile.
+- Contents: the work reference (Issue number and URL, type `issue_trial`), the trial approval identity, the declared source head, the single invariant and acceptance condition, the write scope as exact paths, risk, ambiguity, and tier, the focused and authoritative validation commands, the validation-authority rule identifier with its computed scope and digest, the backend and profile with the profile-configuration digest, the validation route, and the candidate attempt limits.
+- The record is an admission input, not a result: the trial's outcome is written as a completion record under `docs/work-log/` like any other work item, naming the trial, its Issue, and its pull requests. The acceptance record itself is never edited to record progress; a changed condition requires a new record and a new approval.
+
 ## Division With CHANGELOG
 
 - `CHANGELOG.md` is the user-facing history of product changes.

@@ -76,6 +76,28 @@ def binding(controller: Any, state: dict[str, Any], purpose: str,
             "failure_digest": failure["event_digest"] if purpose == "diagnosis" else None}
 
 
+def trial_binding(controller: Any, state: dict[str, Any],
+                  state_path: str, packet: dict[str, Any]) -> dict[str, Any]:
+    """Bind one native effect to a delegated-write trial review.
+
+    A trial has no lifecycle state and no failure event: its only native
+    purpose is the parent review of the received candidate, so the
+    binding carries the same fields as the plan binding with those two
+    slots empty, and the packet itself carries the trial identities.
+    """
+    return {"repository_root": str(controller.repository_root()),
+            "state_path": str(Path(state_path).absolute()), "run_id": state["run_id"],
+            "lifecycle_state": None, "purpose": "review",
+            "execution_genesis_digest": state["genesis_digest"],
+            "packet": packet, "packet_digest": controller.canonical_digest(packet),
+            "failure_digest": None}
+
+
+PROXY_ENVIRONMENT_NAMES = ("http_proxy", "https_proxy", "all_proxy",
+                           "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
+                           "no_proxy", "NO_PROXY")
+
+
 def process_environment(native_run_id: str, account_home: str | None = None) -> dict[str, str]:
     account = pwd.getpwuid(os.getuid())
     default = Path(account.pw_dir) / ".codex"
@@ -85,11 +107,25 @@ def process_environment(native_run_id: str, account_home: str | None = None) -> 
             or not configured.is_absolute() or not selected.is_absolute() or selected != configured
             or any(os.environ.get(key) for key in ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"))):
         raise ExecutionError("supply only the original configured account home; account/provider switching is refused")
-    return {"HOME": account.pw_dir, "CODEX_HOME": str(selected),
-            "USER": account.pw_name, "LOGNAME": account.pw_name,
-            "PATH": os.defpath, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TMPDIR": "/var/tmp",
-            "PYTHONDONTWRITEBYTECODE": "1", "GIT_OPTIONAL_LOCKS": "0",
-            "AGENT_LOG_RUN_ID": native_run_id, "CODEX_AGENT_LOG_RUN_ID": native_run_id}
+    environment = {"HOME": account.pw_dir, "CODEX_HOME": str(selected),
+                   "USER": account.pw_name, "LOGNAME": account.pw_name,
+                   "PATH": os.defpath, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TMPDIR": "/var/tmp",
+                   "PYTHONDONTWRITEBYTECODE": "1", "GIT_OPTIONAL_LOCKS": "0",
+                   "AGENT_LOG_RUN_ID": native_run_id, "CODEX_AGENT_LOG_RUN_ID": native_run_id}
+    # The route and account checks above need network egress from the
+    # app-server child. On a host whose egress only works through a
+    # proxy, the fixed environment must carry the proxy settings or the
+    # session cannot be created at all. Only the standard proxy names
+    # are forwarded, and only when the parent environment sets them to
+    # a non-empty value; the values go to the child process environment
+    # alone and are never recorded (this route's records hold digests,
+    # not environment values), so a credential inside a proxy value
+    # cannot reach a record or a log through this environment.
+    for name in PROXY_ENVIRONMENT_NAMES:
+        value = os.environ.get(name)
+        if value:
+            environment[name] = value
+    return environment
 
 
 def _trusted_write_authority(info: os.stat_result) -> bool:
@@ -268,11 +304,147 @@ def _configured_route(reader: Any, runtime_fd: int, runtime: dict[str, Any],
                         signal.signal(number, handler)
 
 
+def _start_review_session(reader: Any, runtime_fd: int, runtime: dict[str, Any],
+                          environment: dict[str, str], root: Path, model: str) -> tuple[str, dict[str, Any]]:
+    """Create the persistent reviewer thread locally; never start a model turn.
+
+    The trial review receipt's packet covers the reviewer session
+    digest, so the session must exist before preparation names it.
+    Creation applies the same route resolution as the route probe:
+    the existing subscription route and account are verified locally,
+    no provider or account override is permitted, and no model turn is
+    started. The returned thread has no turns; the dispatch below
+    resumes it with the prepared request as its first turn.
+    """
+    if (_runtime_stat(os.fstat(runtime_fd)) != runtime["stat"]
+            or _runtime_stat(Path(runtime["path"]).stat(follow_symlinks=False)) != runtime["stat"]
+            or _account_identity(reader, environment["CODEX_HOME"]) != runtime["account_home"]):
+        raise ExecutionError("native runtime or original account changed before session creation")
+    process = None
+    selector = None
+    buffer = bytearray()
+    received = 0
+    next_id = 0
+    deadline = time.monotonic() + 30
+    old_handlers = {}
+    def interrupted(_number, _frame):
+        raise KeyboardInterrupt
+    def send(value):
+        process.stdin.write((json.dumps(value) + "\n").encode())
+        process.stdin.flush()
+    def rpc(method, params):
+        nonlocal next_id, received
+        request_id = f"{next_id}:{secrets.token_hex(16)}"
+        next_id += 1
+        send({"id": request_id, "method": method, "params": params})
+        while time.monotonic() < deadline and selector.get_map():
+            for key, _ in selector.select(max(0, min(0.5, deadline - time.monotonic()))):
+                chunk = os.read(key.fileobj.fileno(), 65536)
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    continue
+                received += len(chunk)
+                if received > 1024 * 1024:
+                    raise ExecutionError("native session metadata exceeds its byte bound")
+                if key.data == "stderr":
+                    continue  # No full configuration, account body or diagnostic is persisted.
+                buffer.extend(chunk)
+                while b"\n" in buffer:
+                    line, _, remaining = buffer.partition(b"\n")
+                    buffer[:] = remaining
+                    value = reader.parse_record(bytes(line))
+                    if "id" not in value:
+                        if (isinstance(value.get("method"), str)
+                                and "result" not in value and "error" not in value):
+                            continue
+                        raise ExecutionError("native session metadata has no response identity")
+                    if type(value["id"]) is not str or value["id"] != request_id:
+                        raise ExecutionError("native session metadata does not match its outstanding request")
+                    if ("method" in value or "error" in value
+                            or not isinstance(value.get("result"), dict)):
+                        raise ExecutionError("native session metadata request was refused")
+                    return value["result"]
+        raise ExecutionError("native session metadata is unavailable within its deadline")
+    try:
+        process = subprocess.Popen(
+            [runtime["path"], "app-server", "--listen", "stdio://"],
+            executable="/proc/self/fd/" + str(runtime_fd), pass_fds=(runtime_fd,),
+            cwd=root, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, start_new_session=True, umask=0o077)
+        selector = selectors.DefaultSelector()
+        for number in (signal.SIGINT, signal.SIGTERM):
+            old_handlers[number] = signal.signal(number, interrupted)
+        for stream, name in ((process.stdout, "stdout"), (process.stderr, "stderr")):
+            os.set_blocking(stream.fileno(), False)
+            selector.register(stream, selectors.EVENT_READ, name)
+        rpc("initialize", {"clientInfo": {"name": "project-native-trial-session", "version": "1"},
+                           "capabilities": {"experimentalApi": True}})
+        send({"method": "initialized"})
+        config = rpc("config/read", {"includeLayers": False, "cwd": str(root)}).get("config")
+        if not isinstance(config, dict) or config.get("model_provider") not in (None, "openai"):
+            raise ExecutionError("the existing native OpenAI route is not established; no override is permitted")
+        endpoint = config.get("chatgpt_base_url")
+        url = urlsplit(endpoint) if isinstance(endpoint, str) else None
+        if (url is None or url.scheme != "https" or url.hostname != "chatgpt.com"
+                or url.port not in (None, 443) or url.username or url.password or url.query or url.fragment):
+            raise ExecutionError("the existing subscription endpoint is not established; no override is permitted")
+        providers = config.get("model_providers") or {}
+        if not isinstance(providers, dict) or providers.get("openai"):
+            raise ExecutionError("a custom provider definition needs separate route evidence; no override is permitted")
+        resolved = rpc("thread/start", {"cwd": str(root), "ephemeral": False, "model": model,
+                                        "allowProviderModelFallback": False, "sandbox": "read-only"})
+        thread = resolved.get("thread", {})
+        thread_id = thread.get("id")
+        if (resolved.get("modelProvider") != "openai" or resolved.get("model") != model
+                or thread.get("modelProvider") != "openai" or thread.get("ephemeral") is not False
+                or thread.get("turns") != [] or not isinstance(thread_id, str) or not thread_id):
+            raise ExecutionError("native session creation changed the route, model or persistent contract")
+        authentication = rpc("account/read", {"refreshToken": False})
+        account = authentication.get("account")
+        if (not isinstance(account, dict) or account.get("type") != "chatgpt"
+                or authentication.get("requiresOpenaiAuth") is not True):
+            raise ExecutionError("the existing subscription account route is not established")
+        return thread_id, {"provider_id": "openai", "declared_provider_id": config.get("model_provider"),
+                           "model_metadata": model, "account_type": "chatgpt",
+                           "endpoint_digest": reader.digest(endpoint.encode("utf-8")),
+                           "account_metadata_digest": reader.digest(reader.canonical(account)),
+                           "model_turns_started": 0, "ephemeral": False}
+    except (OSError, ValueError, reader.AuthorityError) as error:
+        raise ExecutionError("native session metadata is unavailable; no model request was sent") from error
+    finally:
+        try:
+            if process is not None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait(timeout=5)
+        finally:
+            try:
+                if selector is not None:
+                    selector.close()
+            finally:
+                try:
+                    if process is not None:
+                        for stream in (process.stdin, process.stdout, process.stderr):
+                            stream.close()
+                finally:
+                    for number, handler in old_handlers.items():
+                        signal.signal(number, handler)
+
+
 def _claim_record(controller: Any, state: dict[str, Any], record: dict[str, Any], directory: Path):
     reservation = record["packet"].get("review_reservation_digest")
-    key = ({"route_packet_digest": record["packet_digest"]} if record["purpose"] == "route"
-           else {"review_reservation_digest": reservation})
-    if record["purpose"] != "route" and not isinstance(reservation, str):
+    if "trial" in record:
+        # A trial has no review reservation to key the claim by; its
+        # packet digest binds the run, approval, attempt, candidate and
+        # reviewer session, so it is the claim identity instead.
+        key = {"trial_packet_digest": record["packet_digest"]}
+    elif record["purpose"] == "route":
+        key = {"route_packet_digest": record["packet_digest"]}
+    else:
+        key = {"review_reservation_digest": reservation}
+    if "trial" not in record and record["purpose"] != "route" and not isinstance(reservation, str):
         raise ExecutionError("native effect has no exact existing review reservation")
     key.update(execution_genesis_digest=state["genesis_digest"])
     path = Path(record["state_path"]).parent / ("native-dispatch-" + controller.canonical_digest(key)[7:] + ".json")
@@ -434,6 +606,8 @@ def dispatch(args: Any, inputs: Any) -> int:
     reader = inputs.shared_module(inputs.scripts_directory(), "parent_authority.py", "native_execution_owned_io")
     local_processes = inputs.shared_module(
         inputs.scripts_directory(), "process_runtime.py", "native_execution_local_processes")
+    trial = False
+    session_id = None
     with _authorized_runtime(reader, args.native_executable, args.native_executable_digest) as (runtime_fd, runtime):
         runtime["account_home"] = _account_identity(reader, environment["CODEX_HOME"])
         with inputs.current_inputs(state_path=args.plan_execution_state,
@@ -442,17 +616,44 @@ def dispatch(args: Any, inputs: Any) -> int:
                                    purpose=args.purpose) as current:
             controller, state, _, _, _, purpose = current
             root = controller.repository_root()
-            controller.necessity_task_binding(state["plan_path"], "dispatching parent-owned native evidence")
+            trial = state.get("schema_version") == controller.TRIAL_SCHEMA_VERSION
+            candidate_worktree = getattr(args, "trial_candidate_worktree", None)
+            if trial:
+                if (purpose != "review" or args.lifecycle_state is not None
+                        or args.before_evidence or args.after_evidence
+                        or args.authoring_input is not None or args.read_guidance
+                        or args.previous_inputs is not None
+                        or args.diagnosis_observations is not None):
+                    raise ExecutionError("delegated-write trial dispatch is the plain review purpose only")
+                if not isinstance(candidate_worktree, str) or not candidate_worktree:
+                    raise ExecutionError("trial dispatch requires the candidate worktree the parent staged")
+            else:
+                controller.necessity_task_binding(state["plan_path"], "dispatching parent-owned native evidence")
             profile, profile_digest = native_profile(reader, root, state["source_head"])
-            prepared = inputs.prepare(state_path=args.plan_execution_state,
-                                      run_id=args.orchestration_run_id,
-                                      lifecycle_state=args.lifecycle_state, purpose=purpose,
-                                      before_evidence=args.before_evidence,
-                                      after_evidence=args.after_evidence,
-                                      authoring_input=args.authoring_input,
-                                      read_guidance=args.read_guidance, previous_inputs=args.previous_inputs,
-                                      diagnosis_observations=args.diagnosis_observations,
-                                      diagnosis_observations_digest=args.diagnosis_observations_digest)
+            if trial:
+                # The trial receipt's packet covers the reviewer session
+                # digest, so the session is created and its route and
+                # account verified before preparation names it; the run
+                # below resumes this exact session for its first turn,
+                # which is what makes the packet producible at all.
+                session_id, session_route = _start_review_session(
+                    reader, runtime_fd, runtime, environment, root, profile["model"])
+                runtime["trial_route"] = session_route
+                prepared = inputs.prepare(state_path=args.plan_execution_state,
+                                          run_id=args.orchestration_run_id,
+                                          lifecycle_state=None, purpose="review",
+                                          reviewer_session_digest=controller.digest(session_id),
+                                          candidate_worktree=candidate_worktree)
+            else:
+                prepared = inputs.prepare(state_path=args.plan_execution_state,
+                                          run_id=args.orchestration_run_id,
+                                          lifecycle_state=args.lifecycle_state, purpose=purpose,
+                                          before_evidence=args.before_evidence,
+                                          after_evidence=args.after_evidence,
+                                          authoring_input=args.authoring_input,
+                                          read_guidance=args.read_guidance, previous_inputs=args.previous_inputs,
+                                          diagnosis_observations=args.diagnosis_observations,
+                                          diagnosis_observations_digest=args.diagnosis_observations_digest)
             prefix = ("Independent read-only native source task. Parent owns all execution, diagnosis, validation, acceptance and publication decisions. "
                       "Do not execute repository code, tests, scripts, builds, formatters, network calls or extra agents; do not write. "
                       "Read the admitted plan, required specifications and complete exact scoped diff directly. "
@@ -462,19 +663,25 @@ def dispatch(args: Any, inputs: Any) -> int:
             if len(request) > inputs.MAX_REQUEST_BYTES:
                 raise ExecutionError("native request exceeds its bound; no required source is omitted")
             packet = packet_from_request(controller, request.decode("utf-8"))
-            expected = binding(controller, state, purpose, args.plan_execution_state, args.lifecycle_state, packet)
+            expected = trial_binding(controller, state, args.plan_execution_state, packet) if trial \
+                else binding(controller, state, purpose, args.plan_execution_state, args.lifecycle_state, packet)
             scripts = inputs.scripts_directory()
             task = "Read-only native route probe only." if purpose == "route" else "Independently inspect the admitted exact native source request; no execution or writes."
             resolution = _local_python(
                 local_processes, [str(scripts / "run-read-only-worker.py"), "deep_review",
                                   "--task", task, "--model", profile["model"], "--task-authorized",
-                                  "--input", state["plan_path"]], root)
+                                  "--input", state["trial"]["acceptance_path"] if trial else state["plan_path"]], root)
             if resolution.returncode:
                 raise ExecutionError("existing native capability selection refused")
             selected = controller.cloud_json(resolution.stdout)
             if (selected.get("record_type") != "read_only_resolution" or selected.get("backend") != "codex"
                     or selected.get("process_started") is not False or selected.get("profiles") != ["change_reviewer"]):
                 raise ExecutionError("existing native capability did not resolve to its unchanged review profile")
+            # The route probe runs for a trial as well: it verifies the
+            # route and account again here, and _run_native re-verifies
+            # them immediately before invocation, exactly as for a plan
+            # review. The trial's own session route stays recorded
+            # separately under trial_route.
             runtime["provider_route"] = _configured_route(
                 reader, runtime_fd, runtime, environment, root, profile["model"])
             request_digest = controller.digest(request)
@@ -490,7 +697,7 @@ def dispatch(args: Any, inputs: Any) -> int:
             destination = Path(args.evidence_directory)
             if not destination.is_absolute():
                 raise ExecutionError("new private evidence directory must be an explicit absolute path")
-            reader.external_destination(root, destination)
+            reader.review_evidence_destination(root, destination)
             destination.mkdir(mode=0o700)
             reader.write_new(destination / "request.txt", request)
             reader.write_new(destination / "selection.json", resolution.stdout)
@@ -509,12 +716,28 @@ def dispatch(args: Any, inputs: Any) -> int:
                 record["diagnosis_observations_digest"] = args.diagnosis_observations_digest
             if args.read_guidance:
                 record.update(read_guidance=True, previous_inputs=args.previous_inputs)
+            if trial:
+                candidate = state["current_work"]["candidate"]
+                record["trial"] = {"approval_id": state["trial"]["approval_id"],
+                                   "attempt_id": candidate["attempt_id"],
+                                   "candidate_diff_digest": candidate["diff_digest"],
+                                   "reviewer_session_id": session_id,
+                                   "candidate_worktree": candidate_worktree}
             claim_path, claim_digest, run_directory = _claim_dispatch(reader, controller, state, record, destination)
             record.update(claim_path=str(claim_path), claim_digest=claim_digest)
-        record.update(_run_native(reader, [runtime["path"], "exec", "--sandbox", profile["sandbox_mode"],
-                                          "--model", profile["model"], "-c",
-                                          "model_reasoning_effort=" + json.dumps(profile["model_reasoning_effort"]),
-                                          "--json", "--cd", str(root), "-"],
+        if trial:
+            # Resume the session created above: its first turn is this
+            # request, the thread already carries the read-only sandbox,
+            # and the model and effort are restated for the turn.
+            argv = [runtime["path"], "exec", "resume", session_id, "--model", profile["model"],
+                    "-c", "model_reasoning_effort=" + json.dumps(profile["model_reasoning_effort"]),
+                    "--json", "-"]
+        else:
+            argv = [runtime["path"], "exec", "--sandbox", profile["sandbox_mode"],
+                    "--model", profile["model"], "-c",
+                    "model_reasoning_effort=" + json.dumps(profile["model_reasoning_effort"]),
+                    "--json", "--cd", str(root), "-"]
+        record.update(_run_native(reader, argv,
                                   runtime_fd=runtime_fd, runtime=runtime, directory=destination,
                                   claim_digest=claim_digest, env=environment, payload=request, cwd=root))
         record["finished_unix_ns"] = time.time_ns()
@@ -561,22 +784,35 @@ def collect(args: Any, inputs: Any) -> int:
     with inputs.current_inputs(state_path=record["state_path"], run_id=record["run_id"],
                                lifecycle_state=record["lifecycle_state"], purpose=record["purpose"]) as current:
         controller, state, _, _, _, purpose = current
-        controller.necessity_task_binding(state["plan_path"], "comparing parent-owned native evidence")
+        trial = "trial" in record
+        if trial:
+            if (record["lifecycle_state"] is not None or record["purpose"] != "review"
+                    or state.get("schema_version") != controller.TRIAL_SCHEMA_VERSION):
+                raise ExecutionError("native trial process does not bind a delegated-write trial review")
+        else:
+            controller.necessity_task_binding(state["plan_path"], "comparing parent-owned native evidence")
         if not directory.is_absolute():
             raise ExecutionError("native evidence directory must retain its explicit absolute identity")
-        reader.external_destination(controller.repository_root(), directory)
+        reader.review_evidence_destination(controller.repository_root(), directory)
         packet = packet_from_request(controller, request.decode("utf-8"))
-        expected = binding(controller, state, purpose, record["state_path"], record["lifecycle_state"], packet)
+        expected = trial_binding(controller, state, record["state_path"], packet) if trial \
+            else binding(controller, state, purpose, record["state_path"], record["lifecycle_state"], packet)
         if any(record.get(key) != value for key, value in expected.items()):
             raise ExecutionError("native process no longer binds the exact current state and purpose")
-        prepared = inputs.prepare(state_path=record["state_path"], run_id=record["run_id"],
-                                  lifecycle_state=record["lifecycle_state"], purpose=purpose,
-                                  before_evidence=record["before_evidence"],
-                                  after_evidence=record["after_evidence"],
-                                  authoring_input=record["authoring_input"],
-                                  read_guidance=read_guidance, previous_inputs=previous_inputs,
-                                  diagnosis_observations=record.get("diagnosis_observations"),
-                                  diagnosis_observations_digest=record.get("diagnosis_observations_digest"))
+        if trial:
+            prepared = inputs.prepare(state_path=record["state_path"], run_id=record["run_id"],
+                                      lifecycle_state=None, purpose="review",
+                                      reviewer_session_digest=packet["reviewer_session_digest"],
+                                      candidate_worktree=record["trial"]["candidate_worktree"])
+        else:
+            prepared = inputs.prepare(state_path=record["state_path"], run_id=record["run_id"],
+                                      lifecycle_state=record["lifecycle_state"], purpose=purpose,
+                                      before_evidence=record["before_evidence"],
+                                      after_evidence=record["after_evidence"],
+                                      authoring_input=record["authoring_input"],
+                                      read_guidance=read_guidance, previous_inputs=previous_inputs,
+                                      diagnosis_observations=record.get("diagnosis_observations"),
+                                      diagnosis_observations_digest=record.get("diagnosis_observations_digest"))
         if (packet_from_request(controller, prepared) != packet
                 or controller.digest(prepared.encode()) != record.get("preparation_digest")):
             raise ExecutionError("current canonical packet or original evidence differs from the native request")
@@ -612,6 +848,37 @@ def collect(args: Any, inputs: Any) -> int:
             raise ExecutionError("native turn-zero hook evidence is missing")
         controller.review_turn_zero_from_manifest(manifest, session, record["packet_digest"], inheritance)
         command = [sys.executable, str(scripts / "execution-state-core.py")]
+        if trial:
+            if session != packet["reviewer_session_digest"]:
+                raise ExecutionError("native reviewer session differs from the trial packet session")
+            findings = controller.review_verdict_from_manifest(manifest, session)
+            receipt = {"schema_version": 1, **packet, "packet_digest": record["packet_digest"],
+                       "inheritance_evidence_digest": inheritance, "inherited_turns": 0}
+            controller.validate_trial_review_receipt(receipt, state)
+            evidence = {"receipt_digest": controller.canonical_digest(receipt),
+                        "manifest_digest": manifest_digest,
+                        "finding_severities": list(findings)}
+            name = "receipt.json"
+            evidence_name = "trial-review-evidence.json"
+            command.extend(["trial-record", record["state_path"], "--run-id", record["run_id"],
+                            "--event-id", args.event_id, "--event-type", "parent_review",
+                            "--evidence-file", str(directory / evidence_name),
+                            "--review-receipt", str(directory / name),
+                            "--review-resource-manifest", str(manifest)])
+            if controller.review_route_manifest_digest(manifest) != manifest_digest:
+                raise ExecutionError("runtime manifest changed during result comparison")
+            if reader.read_owned(directory / "process.json", limit=MAX_PROCESS_RECORD_BYTES) != raw:
+                raise ExecutionError("native process record changed during comparison")
+            if (reader.read_owned(claim_path, limit=MAX_PROCESS_RECORD_BYTES) != claim_raw
+                    or reader.read_owned(directory / "started.json", limit=MAX_PROCESS_RECORD_BYTES) != started_raw):
+                raise ExecutionError("dispatch claim or process-start evidence changed during comparison")
+            reader.write_new(directory / name, reader.canonical(receipt))
+            reader.write_new(directory / evidence_name, reader.canonical(evidence))
+            reader.sync_directory(directory)
+            print(json.dumps({"purpose": purpose, "evidence_path": str(directory / name),
+                              "parent_command": command, "receipt_admitted": False,
+                              "diagnosis_confirmed": False, "product_accepted": False}, sort_keys=True))
+            return 0
         if purpose == "route":
             evidence = {"schema_version": 1, "probe_packet_digest": record["packet_digest"],
                         "manifest_digest": manifest_digest, "reviewer_session_digest": session,

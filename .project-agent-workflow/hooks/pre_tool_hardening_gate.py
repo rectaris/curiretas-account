@@ -226,7 +226,7 @@ def _file_edit_guard_module(cwd: Path):
     policy = json.loads(policy_raw) if policy_raw is not None else {}
     if not isinstance(policy, dict):
         raise GuardUnavailable("published file-edit startup policy is not an object")
-    if policy.get("policy_version") == "necessity-1" and "controller_adoption_commit" not in policy:
+    if policy.get("policy_version") in {"necessity-1", "necessity-2"} and "controller_adoption_commit" not in policy:
         raise GuardUnavailable("published prospective startup policy omits controller adoption")
     pin = policy.get("controller_adoption_commit")
     if pin is None:

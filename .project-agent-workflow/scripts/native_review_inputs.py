@@ -281,11 +281,21 @@ def current_inputs(*, state_path: str, run_id: str, lifecycle_state: str | None,
     controller.sanitized_git_environment = read_only_environment
     try:
         root = controller.repository_root()
+        path = Path(state_path).absolute()
+        peek = controller.cloud_json(controller.necessity_private_read(path))
+        if isinstance(peek, dict) and peek.get("schema_version") == controller.TRIAL_SCHEMA_VERSION:
+            # A schema 9 delegated-write trial is not a prospective serial
+            # native execution: it has no plan, lifecycle or reservation.
+            # Its read-only gates live in the trial branch; the schema 8
+            # gates below stay exactly as they are for plan executions.
+            with _trial_current_inputs(controller, root, path, run_id,
+                                       lifecycle_state, purpose) as inputs:
+                yield inputs
+            return
         refuse_git_effects(controller, root)
         policy = controller.necessity_policy("docs/agent/delegation-policy.json",
                                             controller.current_head(root), adopted=True)
         controller.necessity_verify_control(policy)
-        path = Path(state_path).absolute()
         with controller.necessity_read_lock(controller.necessity_index(root)) as index_lock, \
                 controller.necessity_read_lock(path) as state_lock:
             fcntl.flock(index_lock.fileno(), fcntl.LOCK_SH)
@@ -300,7 +310,15 @@ def current_inputs(*, state_path: str, run_id: str, lifecycle_state: str | None,
             if pointer["genesis_digest"] != state["genesis_digest"] or Path(pointer["state_path"]) != path:
                 raise PreparationError("retained history is not the current review owner")
             if state["execution_policy"]["value"] != policy["value"]:
-                raise PreparationError("current execution policy does not match operational adoption")
+                # The bound policy may predate the current one by exactly
+                # the admitted necessity-2 step (schema 8 history split);
+                # anything else is a policy change the review must not
+                # silently absorb.
+                try:
+                    controller.published_policy(state["execution_policy"], policy)
+                except controller.StateError as exc:
+                    raise PreparationError(
+                        "current execution policy does not match operational adoption") from exc
             work = state["current_work"]
             if state["state"] not in {"active", "diagnosis_required"} or work["hold"] or work["open_correction"]:
                 raise PreparationError("current phase, actual hold or open correction cannot prepare a new review")
@@ -346,6 +364,63 @@ def current_inputs(*, state_path: str, run_id: str, lifecycle_state: str | None,
             yield controller, state, target, specs, scope, kind
     except (controller.StateError, OSError, ValueError, KeyError, TypeError) as exc:
         raise PreparationError("current verified review input unavailable; use existing local controller diagnostics") from exc
+
+
+@contextmanager
+def _trial_current_inputs(controller: ModuleType, root: Path, path: Path, run_id: str,
+                          lifecycle_state: str | None, purpose: str | None):
+    """Share the trial's read-only gates; never reserve, dispatch or admit.
+
+    A delegated-write trial carries no plan, lifecycle file, review
+    reservation or preflight: its current-work gates are the received,
+    still unreviewed candidate and the absence of a closure or a latched
+    diagnosis hold. The state is folded from its retained journal under
+    the same shared locks the trial operations use, so preparation reads
+    exactly the state trial-record would fold.
+    """
+    if lifecycle_state is not None:
+        raise PreparationError("delegated-write trial review has no parent lifecycle state")
+    if purpose not in (None, "review"):
+        raise PreparationError("delegated-write trial native purpose is review only")
+    refuse_git_effects(controller, root)
+    policy = controller.necessity_policy("docs/agent/delegation-policy.json",
+                                        controller.current_head(root), adopted=True)
+    controller.necessity_verify_control(policy)
+    with controller.necessity_read_lock(controller.trial_registry_path(root)) as registry_lock, \
+            controller.necessity_read_lock(path) as state_lock:
+        fcntl.flock(registry_lock.fileno(), fcntl.LOCK_SH)
+        fcntl.flock(state_lock.fileno(), fcntl.LOCK_SH)
+        stored = controller.cloud_json(controller.necessity_private_read(path))
+        if (not isinstance(stored, dict)
+                or stored.get("schema_version") != controller.TRIAL_SCHEMA_VERSION
+                or stored.get("run_id") != run_id):
+            raise PreparationError("preparation requires the named delegated-write trial execution")
+        state, _evidence = controller.trial_read_state(path, stored, root=root)
+        # Mirror trial_operation's unconditional repository check: the
+        # published-policy branch below runs only when the policy values
+        # differ and compares the two policy records with each other, so
+        # a foreign trial whose policy values happen to match would
+        # otherwise pass with no repository comparison at all.
+        if state["execution_policy"]["repository_digest"] != controller.necessity_common_identity(root):
+            raise PreparationError("trial state belongs to a different repository")
+        if state["execution_policy"]["value"] != policy["value"]:
+            # Mirror the schema 8 history split: the bound policy may
+            # predate the current one only by the admitted step the
+            # controller's published-policy relation proves.
+            try:
+                controller.published_policy(state["execution_policy"], policy)
+            except controller.StateError as exc:
+                raise PreparationError(
+                    "current trial policy does not match operational adoption") from exc
+        work = state["current_work"]
+        if (state["state"] != "active" or work["candidate"] is None or work["review"] is not None
+                or work["open_attempt"] is not None or work["closed"] is not None
+                or work["diagnosis_hold"] or work["diagnosis_outcome"] is not None):
+            raise PreparationError("trial phase cannot prepare a new review")
+        target = work["candidate"]["diff_digest"]
+        scope = list(work["candidate"]["paths"])
+        refuse_git_effects(controller, root, scope)
+        yield controller, state, target, [], scope, "review"
 
 
 def report_references(controller: ModuleType, state: dict[str, Any], target: str,
@@ -1005,6 +1080,97 @@ def _reading_guidance(references: Sequence[dict[str, Any]],
             "unavailable_references": unavailable, "unresolved_source_ranges": unresolved}
 
 
+def _prepare_trial(controller: ModuleType, state: dict[str, Any], target: str,
+                   scope: Sequence[str], *, run_id: str,
+                   reviewer_session_digest: str | None, candidate_worktree: str | None,
+                   before_evidence: Sequence[str], after_evidence: Sequence[str],
+                   authoring_input: str | None, output_format: str,
+                   previous_inputs: str | None, diff_locations: bool,
+                   review_locations: bool, read_guidance: bool,
+                   diagnosis_observations: str | None) -> str:
+    """Return the trial review instructions plus the unchanged trial packet.
+
+    The trial packet is the exact packet the trial review receipt binds:
+    the trial's run and approval identities, the current candidate's
+    attempt and diff digest, and the digest of the reviewer session the
+    parent created before dispatch. The session is created first because
+    the receipt's packet covers its digest and the runtime turn-zero
+    observation must carry that packet; a session named only after the
+    run could never be the session the packet describes. The candidate
+    diff is re-read from the named worktree and must equal the received
+    candidate exactly, so the packet never describes other bytes.
+    """
+    if (before_evidence or after_evidence or authoring_input is not None
+            or previous_inputs is not None or diff_locations or review_locations
+            or read_guidance or diagnosis_observations is not None
+            or output_format != "text"):
+        raise PreparationError("trial review preparation supports only the plain review request")
+    if (not isinstance(reviewer_session_digest, str)
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", reviewer_session_digest) is None):
+        raise PreparationError("trial review requires the pre-created reviewer session digest")
+    if not isinstance(candidate_worktree, str) or not candidate_worktree:
+        raise PreparationError("trial review requires the candidate worktree the parent staged")
+    root = controller.repository_root()
+    trial = state["trial"]
+    raw = controller.git_output(root, "show", f"{state['source_head']}:{trial['acceptance_path']}")
+    if controller.digest(raw) != trial["acceptance_record_digest"]:
+        raise PreparationError("trial acceptance record differs from its bound bytes")
+    try:
+        record = controller.validate_trial_acceptance(controller.cloud_json(raw))
+    except controller.StateError as exc:
+        raise PreparationError("trial acceptance record is not admitted") from exc
+    worktree = Path(candidate_worktree).absolute()
+    # The diff below runs in the named worktree, whose own working-tree
+    # attributes select its diff and filter drivers; the root-scoped
+    # checks in current_inputs read the controller checkout's attributes
+    # and cannot see a candidate-only .gitattributes. Verify the
+    # worktree's own Git execution settings before any diff runs there.
+    refuse_git_effects(controller, worktree, scope)
+    runtime = shared_module(scripts_directory(), "process_runtime.py",
+                            "project_workflow_trial_diff_runtime")
+    environment = controller.sanitized_git_environment()
+    environment.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
+                       GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
+    try:
+        head = runtime.capture(["git", "-C", str(worktree), "rev-parse", "HEAD"],
+                               cwd=root, env=environment, limit=4096,
+                               description="trial candidate worktree head")
+        diff = runtime.capture(
+            ["git", "-C", str(worktree), "diff", "--binary", "--full-index",
+             state["source_head"], "--", *scope],
+            cwd=root, env=environment, limit=MAX_DIFF_BYTES,
+            description="exact trial candidate diff")
+    except (runtime.CommandError, OSError) as exc:
+        raise PreparationError(
+            "trial candidate diff could not be read from the named worktree") from exc
+    if head.returncode or head.stdout.strip() != state["source_head"].encode("utf-8"):
+        raise PreparationError("trial candidate worktree is not at the trial source head")
+    if diff.returncode or len(diff.stdout) > MAX_DIFF_BYTES or controller.digest(diff.stdout) != target:
+        raise PreparationError("trial candidate diff differs from the received candidate")
+    candidate = state["current_work"]["candidate"]
+    packet = {"run_id": state["run_id"], "approval_id": trial["approval_id"],
+              "attempt_id": candidate["attempt_id"], "candidate_diff_digest": target,
+              "reviewer_session_digest": reviewer_session_digest}
+    lines = ["Read-only preparation; formatting is not a review, receipt, execution permission or acceptance.",
+             "Independently review the exact delegated-write trial candidate described below.",
+             "Read the committed acceptance record and the complete exact candidate diff directly; do not replace them with this prologue.",
+             f"Run: {run_id}; trial approval: {trial['approval_id']}; attempt: {candidate['attempt_id']}",
+             f"Source: {state['source_head']}; acceptance record: {trial['acceptance_path']}",
+             f"Candidate worktree: {worktree}; candidate diff: {target}",
+             f"Invariant: {record['invariant']}",
+             f"Acceptance condition: {record['acceptance']}",
+             "Write scope:"]
+    lines.extend("- " + relative for relative in scope)
+    lines.extend(("Missing originals, semantic sufficiency and provider/runtime provenance are never inferred.",
+                  controller.REVIEW_VERDICT_INSTRUCTIONS.rstrip(),
+                  "", "ReviewPacket: " + controller.canonical_digest(packet),
+                  json.dumps(packet, sort_keys=True, separators=(",", ":"))))
+    result = "\n".join(lines) + "\n"
+    if len(result.encode("utf-8")) > MAX_REQUEST_BYTES:
+        raise PreparationError("prepared trial request exceeds its output resource bound")
+    return result
+
+
 def prepare(*, state_path: str, run_id: str, lifecycle_state: str | None,
             before_evidence: Sequence[str] = (), after_evidence: Sequence[str] = (),
             authoring_input: str | None = None, purpose: str | None = None,
@@ -1012,7 +1178,9 @@ def prepare(*, state_path: str, run_id: str, lifecycle_state: str | None,
             diff_locations: bool = False, review_locations: bool = False,
             read_guidance: bool = False,
             diagnosis_observations: str | None = None,
-            diagnosis_observations_digest: str | None = None) -> str:
+            diagnosis_observations_digest: str | None = None,
+            reviewer_session_digest: str | None = None,
+            candidate_worktree: str | None = None) -> str:
     """Return ordinary instructions followed by the unchanged canonical packet."""
     if diagnosis_observations_digest is not None and (
             diagnosis_observations is None or not isinstance(diagnosis_observations_digest, str)
@@ -1032,6 +1200,18 @@ def prepare(*, state_path: str, run_id: str, lifecycle_state: str | None,
     with current_inputs(state_path=state_path, run_id=run_id,
                         lifecycle_state=lifecycle_state, purpose=purpose) as inputs:
         controller, state, target, specs, scope, kind = inputs
+        if state.get("schema_version") == controller.TRIAL_SCHEMA_VERSION:
+            return _prepare_trial(
+                controller, state, target, scope, run_id=run_id,
+                reviewer_session_digest=reviewer_session_digest,
+                candidate_worktree=candidate_worktree,
+                before_evidence=before_evidence, after_evidence=after_evidence,
+                authoring_input=authoring_input, output_format=output_format,
+                previous_inputs=previous_inputs, diff_locations=diff_locations,
+                review_locations=review_locations, read_guidance=read_guidance,
+                diagnosis_observations=diagnosis_observations)
+        if reviewer_session_digest is not None or candidate_worktree is not None:
+            raise PreparationError("trial review inputs require a delegated-write trial execution")
         if diagnosis_observations is not None and kind != "diagnosis":
             raise PreparationError("parent observations are available only for diagnosis")
         if kind == "route":
