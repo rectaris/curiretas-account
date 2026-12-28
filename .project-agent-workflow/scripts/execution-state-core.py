@@ -7727,9 +7727,16 @@ def trial_fold(state: dict[str, Any], event: dict[str, Any]) -> None:
         if (work["review"] is not None
                 and evidence["receipt_digest"] == work["review"]["evidence"]["receipt_digest"]):
             raise StateError("trial diagnosis reuses the pre-failure parent review receipt")
-        if (work["diagnosis"] is not None
-                and evidence["receipt_digest"] == work["diagnosis"]["evidence"]["receipt_digest"]):
-            raise StateError("trial diagnosis reuses an earlier diagnosis receipt")
+        if work["diagnosis"] is not None:
+            # The comparison covers every diagnosis receipt already
+            # consumed for this candidate, not only the latest: the
+            # diagnosis reference accumulates the earlier receipts as
+            # each diagnosis is folded (see the end of this branch),
+            # so replaying the journal reproduces the same set.
+            consumed = {work["diagnosis"]["evidence"]["receipt_digest"]}
+            consumed.update(work["diagnosis"].get("prior_receipt_digests", []))
+            if evidence["receipt_digest"] in consumed:
+                raise StateError("trial diagnosis reuses an earlier diagnosis receipt")
         require_digest(evidence["reproduction_digest"], "trial diagnosis reproduction")
         if evidence["diagnosis_result"] not in {"confirmed", "inconclusive", "disputed"}:
             raise StateError("trial diagnosis result is unsupported")
@@ -7746,6 +7753,17 @@ def trial_fold(state: dict[str, Any], event: dict[str, Any]) -> None:
             if evidence["invariant_affected"] or evidence["classification"] != "none":
                 raise StateError("unconfirmed trial diagnosis cannot claim an invariant "
                                  "or a classification")
+        if work["diagnosis"] is not None:
+            # Accumulate the superseded diagnosis's receipt into the
+            # new reference, so the freshness check above compares a
+            # later diagnosis against every earlier one. The list is
+            # added only when an earlier diagnosis exists, so a first
+            # diagnosis folds to exactly the reference the earlier
+            # form produced and a history with at most one diagnosis
+            # replays unchanged.
+            reference["prior_receipt_digests"] = [
+                *work["diagnosis"].get("prior_receipt_digests", []),
+                work["diagnosis"]["evidence"]["receipt_digest"]]
         work["diagnosis"] = reference
     elif kind == "candidate_ready_to_apply":
         cloud_exact(evidence, {"diff_digest"}, "trial ready decision")

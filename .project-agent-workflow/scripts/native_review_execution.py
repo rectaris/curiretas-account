@@ -109,6 +109,12 @@ def require_fresh_trial_diagnosis_receipt(state: dict[str, Any], receipt_digest:
     work = state["current_work"]
     recorded = [work[slot]["evidence"]["receipt_digest"]
                 for slot in ("review", "diagnosis") if work[slot] is not None]
+    if work["diagnosis"] is not None:
+        # The diagnosis reference accumulates the receipts of every
+        # earlier diagnosis for this candidate as each diagnosis is
+        # folded; the freshness check covers all of them, not only
+        # the latest diagnosis.
+        recorded += list(work["diagnosis"].get("prior_receipt_digests", []))
     if receipt_digest in recorded:
         raise ExecutionError(
             "trial diagnosis receipt reuses a recorded parent review or diagnosis receipt")
@@ -937,11 +943,21 @@ def collect(args: Any, inputs: Any) -> int:
                 diagnosis = record["trial"].get("diagnosis")
                 if not isinstance(diagnosis, dict):
                     raise ExecutionError("trial diagnosis process has no saved diagnosis binding")
+                # The diagnosis evidence file carries only the event
+                # fields collection can fill: the failure_diagnosis
+                # event evidence is exact-shaped, so a file that also
+                # carried the manifest digest and the finding
+                # severities could never be completed by the parent
+                # into a recordable event. Those two values are
+                # collection information for the parent's own
+                # diagnosis work and are written to a separate file
+                # that is never recorded as event evidence.
                 evidence = {"handoff_digest": diagnosis["failed_handoff_digest"],
-                            "receipt_digest": receipt_digest,
-                            "manifest_digest": manifest_digest,
-                            "finding_severities": list(findings)}
+                            "receipt_digest": receipt_digest}
                 evidence_name = "trial-diagnosis-evidence.json"
+                collection = {"manifest_digest": manifest_digest,
+                              "finding_severities": list(findings)}
+                collection_name = "trial-diagnosis-collection.json"
                 command.extend(["trial-record", record["state_path"], "--run-id", record["run_id"],
                                 "--event-id", args.event_id, "--event-type", "failure_diagnosis",
                                 "--evidence-file", str(directory / evidence_name),
@@ -966,6 +982,8 @@ def collect(args: Any, inputs: Any) -> int:
                 raise ExecutionError("dispatch claim or process-start evidence changed during comparison")
             reader.write_new(directory / name, reader.canonical(receipt))
             reader.write_new(directory / evidence_name, reader.canonical(evidence))
+            if purpose == "diagnosis":
+                reader.write_new(directory / collection_name, reader.canonical(collection))
             reader.sync_directory(directory)
             print(json.dumps({"purpose": purpose, "evidence_path": str(directory / name),
                               "parent_command": command, "receipt_admitted": False,
