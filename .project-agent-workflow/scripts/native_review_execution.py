@@ -76,18 +76,59 @@ def binding(controller: Any, state: dict[str, Any], purpose: str,
             "failure_digest": failure["event_digest"] if purpose == "diagnosis" else None}
 
 
+def trial_diagnosis_link(state: dict[str, Any]) -> dict[str, Any]:
+    """The diagnosis binding a trial diagnosis dispatch fixes.
+
+    Mirrors the preparation module's link: the recorded validation
+    handoff whose content failure latched the diagnosis hold, and the
+    basis receipt — the recorded diagnosis's receipt when one exists,
+    otherwise the pre-failure parent review's receipt, otherwise the
+    empty string.
+    """
+    work = state["current_work"]
+    handoff = work["validation_handoff"]
+    failed = handoff["event_digest"] if handoff is not None else ""
+    if work["diagnosis"] is not None:
+        basis = work["diagnosis"]["evidence"]["receipt_digest"]
+    elif work["review"] is not None:
+        basis = work["review"]["evidence"]["receipt_digest"]
+    else:
+        basis = ""
+    return {"failed_handoff_digest": failed, "basis_receipt_digest": basis}
+
+
+def require_fresh_trial_diagnosis_receipt(state: dict[str, Any], receipt_digest: str) -> None:
+    """Refuse a diagnosis receipt that reuses a recorded receipt.
+
+    The receipt must differ from both the pre-failure parent review's
+    receipt and any earlier diagnosis's receipt. The trial fold makes
+    the same check when the diagnosis is recorded; collection makes it
+    first, so a reused receipt fails closed here instead of producing
+    a parent command that cannot record anything.
+    """
+    work = state["current_work"]
+    recorded = [work[slot]["evidence"]["receipt_digest"]
+                for slot in ("review", "diagnosis") if work[slot] is not None]
+    if receipt_digest in recorded:
+        raise ExecutionError(
+            "trial diagnosis receipt reuses a recorded parent review or diagnosis receipt")
+
+
 def trial_binding(controller: Any, state: dict[str, Any],
-                  state_path: str, packet: dict[str, Any]) -> dict[str, Any]:
+                  state_path: str, packet: dict[str, Any],
+                  purpose: str = "review") -> dict[str, Any]:
     """Bind one native effect to a delegated-write trial review.
 
-    A trial has no lifecycle state and no failure event: its only native
-    purpose is the parent review of the received candidate, so the
-    binding carries the same fields as the plan binding with those two
-    slots empty, and the packet itself carries the trial identities.
+    A trial has no lifecycle state and no failure event: its native
+    purposes are the parent review of the received candidate and, while
+    a diagnosis hold is latched, a diagnosis review of that candidate,
+    so the binding carries the same fields as the plan binding with
+    those two slots empty, records the purpose it was asked for, and
+    the packet itself carries the trial identities.
     """
     return {"repository_root": str(controller.repository_root()),
             "state_path": str(Path(state_path).absolute()), "run_id": state["run_id"],
-            "lifecycle_state": None, "purpose": "review",
+            "lifecycle_state": None, "purpose": purpose,
             "execution_genesis_digest": state["genesis_digest"],
             "packet": packet, "packet_digest": controller.canonical_digest(packet),
             "failure_digest": None}
@@ -436,10 +477,31 @@ def _start_review_session(reader: Any, runtime_fd: int, runtime: dict[str, Any],
 def _claim_record(controller: Any, state: dict[str, Any], record: dict[str, Any], directory: Path):
     reservation = record["packet"].get("review_reservation_digest")
     if "trial" in record:
-        # A trial has no review reservation to key the claim by; its
-        # packet digest binds the run, approval, attempt, candidate and
-        # reviewer session, so it is the claim identity instead.
-        key = {"trial_packet_digest": record["packet_digest"]}
+        # A trial has no review reservation to key the claim by. The
+        # claim identity is the run, approval, attempt and candidate the
+        # packet binds, without the reviewer session: dispatch creates a
+        # fresh session every time, so a key covering the session would
+        # name a new claim on each dispatch and the one-shot protection
+        # the reservation key gives a plan review would never engage.
+        # The session stays in the claim contents through the packet
+        # digest the claim itself carries.
+        packet = record["packet"]
+        identity = {"run_id": packet["run_id"], "approval_id": packet["approval_id"],
+                    "attempt_id": packet["attempt_id"],
+                    "candidate_diff_digest": packet["candidate_diff_digest"]}
+        diagnosis = record["trial"].get("diagnosis") if isinstance(record.get("trial"), dict) else None
+        if diagnosis is not None:
+            # A diagnosis claim is keyed by the same trial identity
+            # plus the diagnosis purpose and the diagnosis binding the
+            # dispatch record saved: the failed handoff and the basis
+            # receipt. Recomputing the key from those saved values
+            # alone keeps collection stable even if the trial state
+            # has moved on since dispatch, while a recorded diagnosis
+            # changes the basis and therefore the next diagnosis key.
+            identity.update(purpose="diagnosis",
+                            failed_handoff_digest=diagnosis["failed_handoff_digest"],
+                            basis_receipt_digest=diagnosis["basis_receipt_digest"])
+        key = {"trial_identity_digest": controller.canonical_digest(identity)}
     elif record["purpose"] == "route":
         key = {"route_packet_digest": record["packet_digest"]}
     else:
@@ -619,12 +681,12 @@ def dispatch(args: Any, inputs: Any) -> int:
             trial = state.get("schema_version") == controller.TRIAL_SCHEMA_VERSION
             candidate_worktree = getattr(args, "trial_candidate_worktree", None)
             if trial:
-                if (purpose != "review" or args.lifecycle_state is not None
+                if (purpose not in ("review", "diagnosis") or args.lifecycle_state is not None
                         or args.before_evidence or args.after_evidence
                         or args.authoring_input is not None or args.read_guidance
                         or args.previous_inputs is not None
                         or args.diagnosis_observations is not None):
-                    raise ExecutionError("delegated-write trial dispatch is the plain review purpose only")
+                    raise ExecutionError("delegated-write trial dispatch is the plain review or diagnosis purpose only")
                 if not isinstance(candidate_worktree, str) or not candidate_worktree:
                     raise ExecutionError("trial dispatch requires the candidate worktree the parent staged")
             else:
@@ -641,7 +703,7 @@ def dispatch(args: Any, inputs: Any) -> int:
                 runtime["trial_route"] = session_route
                 prepared = inputs.prepare(state_path=args.plan_execution_state,
                                           run_id=args.orchestration_run_id,
-                                          lifecycle_state=None, purpose="review",
+                                          lifecycle_state=None, purpose=purpose,
                                           reviewer_session_digest=controller.digest(session_id),
                                           candidate_worktree=candidate_worktree)
             else:
@@ -663,7 +725,7 @@ def dispatch(args: Any, inputs: Any) -> int:
             if len(request) > inputs.MAX_REQUEST_BYTES:
                 raise ExecutionError("native request exceeds its bound; no required source is omitted")
             packet = packet_from_request(controller, request.decode("utf-8"))
-            expected = trial_binding(controller, state, args.plan_execution_state, packet) if trial \
+            expected = trial_binding(controller, state, args.plan_execution_state, packet, purpose) if trial \
                 else binding(controller, state, purpose, args.plan_execution_state, args.lifecycle_state, packet)
             scripts = inputs.scripts_directory()
             task = "Read-only native route probe only." if purpose == "route" else "Independently inspect the admitted exact native source request; no execution or writes."
@@ -723,6 +785,12 @@ def dispatch(args: Any, inputs: Any) -> int:
                                    "candidate_diff_digest": candidate["diff_digest"],
                                    "reviewer_session_id": session_id,
                                    "candidate_worktree": candidate_worktree}
+                if purpose == "diagnosis":
+                    # Fix the diagnosis binding into the dispatch
+                    # record: collection recomputes the claim key
+                    # from these saved values alone and never
+                    # re-selects a basis from the later state.
+                    record["trial"]["diagnosis"] = trial_diagnosis_link(state)
             claim_path, claim_digest, run_directory = _claim_dispatch(reader, controller, state, record, destination)
             record.update(claim_path=str(claim_path), claim_digest=claim_digest)
         if trial:
@@ -786,7 +854,7 @@ def collect(args: Any, inputs: Any) -> int:
         controller, state, _, _, _, purpose = current
         trial = "trial" in record
         if trial:
-            if (record["lifecycle_state"] is not None or record["purpose"] != "review"
+            if (record["lifecycle_state"] is not None or record["purpose"] not in ("review", "diagnosis")
                     or state.get("schema_version") != controller.TRIAL_SCHEMA_VERSION):
                 raise ExecutionError("native trial process does not bind a delegated-write trial review")
         else:
@@ -795,13 +863,13 @@ def collect(args: Any, inputs: Any) -> int:
             raise ExecutionError("native evidence directory must retain its explicit absolute identity")
         reader.review_evidence_destination(controller.repository_root(), directory)
         packet = packet_from_request(controller, request.decode("utf-8"))
-        expected = trial_binding(controller, state, record["state_path"], packet) if trial \
+        expected = trial_binding(controller, state, record["state_path"], packet, record["purpose"]) if trial \
             else binding(controller, state, purpose, record["state_path"], record["lifecycle_state"], packet)
         if any(record.get(key) != value for key, value in expected.items()):
             raise ExecutionError("native process no longer binds the exact current state and purpose")
         if trial:
             prepared = inputs.prepare(state_path=record["state_path"], run_id=record["run_id"],
-                                      lifecycle_state=None, purpose="review",
+                                      lifecycle_state=None, purpose=record["purpose"],
                                       reviewer_session_digest=packet["reviewer_session_digest"],
                                       candidate_worktree=record["trial"]["candidate_worktree"])
         else:
@@ -855,16 +923,40 @@ def collect(args: Any, inputs: Any) -> int:
             receipt = {"schema_version": 1, **packet, "packet_digest": record["packet_digest"],
                        "inheritance_evidence_digest": inheritance, "inherited_turns": 0}
             controller.validate_trial_review_receipt(receipt, state)
-            evidence = {"receipt_digest": controller.canonical_digest(receipt),
-                        "manifest_digest": manifest_digest,
-                        "finding_severities": list(findings)}
+            receipt_digest = controller.canonical_digest(receipt)
             name = "receipt.json"
-            evidence_name = "trial-review-evidence.json"
-            command.extend(["trial-record", record["state_path"], "--run-id", record["run_id"],
-                            "--event-id", args.event_id, "--event-type", "parent_review",
-                            "--evidence-file", str(directory / evidence_name),
-                            "--review-receipt", str(directory / name),
-                            "--review-resource-manifest", str(manifest)])
+            if purpose == "diagnosis":
+                # A diagnosis receipt must be fresh against both
+                # recorded receipts, not only against the basis the
+                # dispatch was chained from: resubmitting the older
+                # parent review receipt differs from a diagnosis basis
+                # yet is still the pre-failure review. The fold's own
+                # freshness check remains the final word; this is its
+                # early, fail-closed counterpart.
+                require_fresh_trial_diagnosis_receipt(state, receipt_digest)
+                diagnosis = record["trial"].get("diagnosis")
+                if not isinstance(diagnosis, dict):
+                    raise ExecutionError("trial diagnosis process has no saved diagnosis binding")
+                evidence = {"handoff_digest": diagnosis["failed_handoff_digest"],
+                            "receipt_digest": receipt_digest,
+                            "manifest_digest": manifest_digest,
+                            "finding_severities": list(findings)}
+                evidence_name = "trial-diagnosis-evidence.json"
+                command.extend(["trial-record", record["state_path"], "--run-id", record["run_id"],
+                                "--event-id", args.event_id, "--event-type", "failure_diagnosis",
+                                "--evidence-file", str(directory / evidence_name),
+                                "--review-receipt", str(directory / name),
+                                "--review-resource-manifest", str(manifest)])
+            else:
+                evidence = {"receipt_digest": receipt_digest,
+                            "manifest_digest": manifest_digest,
+                            "finding_severities": list(findings)}
+                evidence_name = "trial-review-evidence.json"
+                command.extend(["trial-record", record["state_path"], "--run-id", record["run_id"],
+                                "--event-id", args.event_id, "--event-type", "parent_review",
+                                "--evidence-file", str(directory / evidence_name),
+                                "--review-receipt", str(directory / name),
+                                "--review-resource-manifest", str(manifest)])
             if controller.review_route_manifest_digest(manifest) != manifest_digest:
                 raise ExecutionError("runtime manifest changed during result comparison")
             if reader.read_owned(directory / "process.json", limit=MAX_PROCESS_RECORD_BYTES) != raw:

@@ -1916,29 +1916,43 @@ def retire_worktree(
         raise WorktreeError("temporary task branch remains after deletion")
 
 
+def _trial_clone_identity(target: Path) -> str:
+    """The publication gate's identity for this clone: the digest of
+    its resolved Git common directory, as the adopted controller
+    computes it for the current-execution index."""
+    import hashlib
+
+    common = git_text(target, "rev-parse", "--git-common-dir")
+    common_path = (target / common).resolve()
+    return "sha256:" + hashlib.sha256(str(common_path).encode()).hexdigest()
+
+
+def _trial_control_directory() -> Path:
+    """The fixed directory holding the execution control records:
+    the persistent operator home's .project-agent-workflow-control/v1,
+    with the ephemeral /root home redirected to the persistent
+    operator home."""
+    import pwd
+
+    home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    if home == Path("/root") and Path("/home/hatch").is_dir():
+        home = Path("/home/hatch")
+    return home / ".project-agent-workflow-control" / "v1"
+
+
 def _trial_control_record_path(target: Path) -> Path | None:
     """Mirror the adopted controller's execution control record placement.
 
-    One record per repository lives in the fixed control directory
-    (the persistent operator home's .project-agent-workflow-control/v1,
-    with the ephemeral /root home redirected to the persistent
-    operator home), is named by the digest of the repository identity,
+    One record per repository lives in the fixed control directory,
+    is named by the digest of the repository identity,
     and maps every clone of the repository by the controller's clone
     identity (the digest of the resolved common directory). The
     publication gate reads it directly, without executing controller
     bytes. Returns None when no record plainly binds this clone,
     leaving the decision to the controller path.
     """
-    import hashlib
-    import pwd
-
-    common = git_text(target, "rev-parse", "--git-common-dir")
-    common_path = (target / common).resolve()
-    identity = "sha256:" + hashlib.sha256(str(common_path).encode()).hexdigest()
-    home = Path(pwd.getpwuid(os.getuid()).pw_dir)
-    if home == Path("/root") and Path("/home/hatch").is_dir():
-        home = Path("/home/hatch")
-    directory = home / ".project-agent-workflow-control" / "v1"
+    identity = _trial_clone_identity(target)
+    directory = _trial_control_directory()
     if not directory.is_dir():
         return None
     try:
@@ -2066,6 +2080,87 @@ def _trial_applies_to_publication(record_path: Path, accepted_commit: str) -> bo
                    for entry in unit["executions"].values()):
                 return True
     return False
+
+
+def _trial_registration_plainly_absent(target: Path) -> bool:
+    """Whether no execution control record can bind this clone.
+
+    Stricter than the None result of _trial_control_record_path:
+    that result also covers a record that names this clone under a
+    conflicting origin, which is a conflict, not an absence. Here,
+    any record file that cannot be read plainly, and any record
+    that names this clone, makes the answer False; only a control
+    directory holding no such record — or no control directory at
+    all — is plain absence.
+    """
+    identity = _trial_clone_identity(target)
+    directory = _trial_control_directory()
+    if not directory.is_dir():
+        return True
+    try:
+        candidates = sorted(directory.glob("*.json"))
+    except OSError:
+        return False
+    for candidate in candidates:
+        try:
+            record = json.loads(candidate.read_bytes())
+        except (OSError, ValueError, UnicodeError):
+            return False
+        if not isinstance(record, dict):
+            return False
+        identities = record.get("clone_identities")
+        if identities is not None and not isinstance(identities, dict):
+            return False
+        if identity in (identities or {}):
+            return False
+    return True
+
+
+# The released execution-state cores that predate the delegated-write
+# trial machinery, identified by their Git blob identity. The set is
+# finite: across releases v1.7.0 through v1.12.0 the managed core took
+# only these three identities, and every later release carries the
+# trial machinery. A pre-trial core with a different identity — a
+# customized one — is not recognized here and keeps the existing
+# authenticated controller path.
+_PRE_TRIAL_CORE_BLOBS = frozenset({
+    "b386a6a43aff0f00170578638a917c469f85c24b",  # v1.7.0 and v1.8.0
+    "63da9940a35732f2c6a53a3ac40b1c491b16722a",  # v1.9.0
+    "5b722ded74b7a0b6a045eb09a3994d62c2743c7b",  # v1.10.0 through v1.12.0
+})
+
+
+def _pre_trial_legacy_publication(target: Path, policy: dict,
+                                  core_row: bytes) -> bool:
+    """Whether this direct-task publication plainly belongs to a
+    pre-trial installation.
+
+    True only when the published policy is a necessity-1 adoption,
+    the adopted execution-state core is one of the released cores
+    that predate the trial machinery — identified by its Git blob
+    identity in the adopted tree, never by searching its bytes —
+    and no execution control record can bind this clone. Under a
+    pre-trial controller no trial can be in force, so the legacy
+    direct-task path holds without loading the controller and
+    without enforcing its physical-core pin: the pin runs before
+    the controller path's own pre-trial fallback, so a physical
+    core that has moved on from the adopted bytes (ordinary
+    controller maintenance included) would otherwise refuse a
+    publication no trial can bind. Anything that cannot be read
+    plainly keeps the existing authenticated path.
+    """
+    if policy.get("policy_version") != "necessity-1":
+        return False
+    fields = core_row.split(b"\t", 1)[0].split(b" ")
+    if len(fields) != 3 or fields[1] != b"blob":
+        return False
+    try:
+        blob = fields[2].decode("ascii")
+    except UnicodeDecodeError:
+        return False
+    if blob not in _PRE_TRIAL_CORE_BLOBS:
+        return False
+    return _trial_registration_plainly_absent(target)
 
 
 @contextmanager
@@ -2196,6 +2291,15 @@ def canonical_serial_publication(
     if core_rows:
         if len(core_rows) != 1 or core_rows[0].split(b" ", 1)[0] not in {b"100644", b"100755"}:
             raise WorktreeError("adopted execution state core is not a regular Git file")
+        if trial_bound and _pre_trial_legacy_publication(target, policy, core_rows[0]):
+            # The adopted core is positively one of the released
+            # pre-trial cores and no control record can bind this
+            # clone, so no trial can be in force for this
+            # publication: the legacy direct-task path holds here,
+            # before the physical-core pin below could refuse it
+            # ahead of the controller path's own pre-trial fallback.
+            yield
+            return
         core_file = target / core_relative
         if (not core_file.is_file()
                 or core_file.read_bytes() != git(checkout, "show", f"{control}:{core_relative}").stdout):

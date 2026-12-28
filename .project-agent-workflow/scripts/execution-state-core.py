@@ -4116,16 +4116,20 @@ def necessity_private_destination(value: str, label: str) -> Path:
     return path
 
 
-def necessity_pointer(root: Path) -> dict[str, Any]:
-    value = cloud_exact(cloud_json(necessity_private_read(necessity_index(root))),
+def necessity_pointer_at(index: Path, identity: str) -> dict[str, Any]:
+    value = cloud_exact(cloud_json(necessity_private_read(index)),
         {"schema_version", "repository_digest", "state_path", "genesis_digest"}, "current execution pointer")
     if type(value["schema_version"]) is not int or value["schema_version"] != 1:
         raise StateError("current execution pointer protocol is unsupported")
-    if value["repository_digest"] != necessity_common_identity(root):
+    if value["repository_digest"] != identity:
         raise StateError("current execution pointer belongs to another repository")
     require_digest(value["genesis_digest"], "current execution genesis")
     necessity_private_destination(value["state_path"], "current execution path")
     return value
+
+
+def necessity_pointer(root: Path) -> dict[str, Any]:
+    return necessity_pointer_at(necessity_index(root), necessity_common_identity(root))
 
 
 def necessity_policy(path: str, commit: str | None, *, adopted: bool,
@@ -6043,6 +6047,16 @@ def necessity_init(args: argparse.Namespace, *, root: Path | None = None) -> Non
     if not timeout_input:
         index_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with contextlib.ExitStack() as admission_locks:
+        # The execution control record's lock comes first, in the
+        # order trial admission takes it (record, index, state), and
+        # is held through the final trial re-check and the state and
+        # index installation below: a trial in another clone reserves
+        # under this same lock, so holding it is what makes the
+        # repository-wide exclusion between the two admission forms
+        # hold. The first check above already read the registry, so
+        # requiring the record's lock path here adds no new refusal.
+        registry_lock = admission_locks.enter_context(with_lock(trial_registry_path(root)))
+        fcntl.flock(registry_lock.fileno(), fcntl.LOCK_EX)
         retained_lock = (admission_locks.enter_context(necessity_read_lock(Path(state["prior_execution"]["state_path"])))
                          if independent_input else None)
         index_lock = admission_locks.enter_context(necessity_read_lock(index_path) if timeout_input else with_lock(index_path))
@@ -6060,8 +6074,9 @@ def necessity_init(args: argparse.Namespace, *, root: Path | None = None) -> Non
         if observed_pointer != previous_pointer_bytes:
             raise StateError("prospective current execution changed before admission")
         # Re-check the trial registry while holding the admission
-        # locks: trial admission takes the same index lock, so a trial
-        # admitted between the first check and this one is seen here.
+        # locks: trial admission takes the same record lock before
+        # reserving, so a trial admitted between the first check and
+        # this one is seen here.
         trial_require_no_active_reservation(root=root)
         if previous_pointer_bytes is not None:
             if maintenance_pending(previous_state):
@@ -7223,7 +7238,8 @@ TRIAL_WORK_KEYS = {
 }
 TRIAL_EVENT_TYPES = {
     "delegated_attempt_reserved", "delegated_attempt_started",
-    "delegated_worker_finished", "candidate_received", "parent_review",
+    "delegated_worker_finished", "delegated_attempt_reservation_cancelled",
+    "candidate_received", "parent_review",
     "validation_handoff_recorded", "failure_diagnosis", "candidate_ready_to_apply",
     "delegated_attempt_closed", "implementation_accepted",
 }
@@ -7558,6 +7574,33 @@ def trial_fold(state: dict[str, Any], event: dict[str, Any]) -> None:
             raise StateError("trial worker completion does not match the started attempt")
         attempt["stage"] = "finished"
         attempt["completion_digest"] = evidence["completion_digest"]
+    elif kind == "delegated_attempt_reservation_cancelled":
+        cloud_exact(evidence, {"attempt_id", "reason"},
+                    "trial attempt reservation cancellation")
+        cloud_text(evidence["reason"], "trial attempt reservation cancellation reason", 4000)
+        attempt = work["open_attempt"]
+        if not attempt or attempt["attempt_id"] != evidence["attempt_id"] \
+                or attempt["stage"] != "reserved":
+            raise StateError("trial reservation cancellation does not match "
+                             "the reserved attempt")
+        # The cancellation ends an attempt whose worker never started:
+        # the parent records it only after confirming the launch failed
+        # or was aborted, never from the recorded stage alone, because
+        # a worker may already be running without a start record. The
+        # reservation stays consumed — the approval it spent is not
+        # returned — and the diagnosis record and the environment retry
+        # count are untouched. A correction attempt's cancellation also
+        # drops the superseded candidate it left standing, together with
+        # its review, handoff and ready decision, so the replaced
+        # candidate cannot be reviewed, validated or applied after the
+        # correction that replaced it is gone; the invalidation lives
+        # only in this event, so replaying a correction reservation
+        # recorded before this event type existed is unchanged.
+        work["open_attempt"] = None
+        work["candidate"] = None
+        work["review"] = None
+        work["validation_handoff"] = None
+        work["ready_to_apply"] = False
     elif kind == "candidate_received":
         cloud_exact(evidence, {"attempt_id", "paths", "diff_digest", "result_state_digest"},
                     "trial candidate")
@@ -7645,10 +7688,13 @@ def trial_fold(state: dict[str, Any], event: dict[str, Any]) -> None:
         # failure and its single retry may each be recorded, and once
         # both are spent no further handoff is recorded for this
         # candidate, so validation cannot continue past the allowance
-        # by replacing the latest handoff.
+        # by replacing the latest handoff. The counter therefore
+        # counts both slots: the environment failure itself, and the
+        # one retry that follows it, whatever the retry's outcome —
+        # a passing retry has still spent the allowance.
         if work["environment_retries"] >= 2:
             raise StateError("trial environment validation retry allowance is exhausted")
-        if evidence["failure_classification"] == "environment":
+        if evidence["failure_classification"] == "environment" or work["environment_retries"]:
             work["environment_retries"] += 1
         if evidence["failure_classification"] == "content":
             # An authoritative content failure latches the diagnosis
@@ -7810,7 +7856,7 @@ def control_confirm_trial_position(root: Path, path: Path, state: dict[str, Any]
         raise StateError(
             "trial execution is not registered in the execution control record")
     work = state["current_work"]
-    reservations = work.get("trial_reservations") or {"initial": 0, "correction": 0}
+    reservations = work["reservations"]
     closed = trial_terminal(state)
     if (entry["approval_id"] != state["trial"]["approval_id"]
             or entry["state_path"] != str(path)
@@ -7924,6 +7970,66 @@ def trial_require_no_active_reservation(*, root: Path | None = None) -> None:
     registry = trial_read_registry(root)
     if any(not entry["closed"] for entry in registry["reservations"].values()):
         raise StateError("a delegated-write trial remains active; no other execution may start")
+
+
+def trial_clone_index_paths(identity: str, clone: dict[str, Any]) -> list[Path]:
+    """One registered clone's possible current-execution indexes, in
+    the two shapes necessity_index resolves for the local clone: a
+    clone with an origin keeps its index in the account's shared
+    state directory under its own clone identity, and a clone without
+    one keeps it beside its Git common directory.
+
+    Both shapes are returned regardless of the origin the record
+    captured at registration: necessity_index resolves from the
+    clone's live origin, and a clone registered without an origin
+    that later gains the matching one keeps its recorded
+    origin_full_name as None (re-running registration is a no-op for
+    an already mapped clone), so its live index moves to the shared
+    directory while the record still names the other shape. Checking
+    only the recorded shape would read that live index as absence."""
+    import pwd
+    home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    shared = home / ".local/state/project-agent-workflow/current-executions" / (
+        identity.removeprefix("sha256:") + ".json")
+    beside = Path(clone["common_dir"]) / "project-agent-workflow-current-execution.json"
+    return [shared, beside] if shared != beside else [shared]
+
+
+def trial_require_no_active_execution_in_any_clone(record: dict[str, Any]) -> None:
+    """Refuse a trial start while any registered clone holds an
+    unfinished schema 8 execution.
+
+    The current-execution index is per clone, so the local check in
+    trial admission cannot see an execution another clone admitted,
+    however long ago it started: the repository-wide rule that a
+    trial excludes every other execution is judged against every
+    clone the control record maps, under the same exclusion the
+    local check applies (a schema 8 state that is not accepted).
+    A clone with no index has no current execution. An index that
+    is present but cannot be read, a pointer that does not bind
+    its own clone, or a pointed state that cannot be read stops
+    the start instead of reading as absence: a damaged or stale
+    registration must not silently reopen the exclusion. At
+    admission this runs under the record lock, which schema 8
+    admission also holds from its final check through its index
+    installation, so no admission of either form can interleave
+    with the reading.
+    """
+    for identity, clone in sorted(record["clone_identities"].items()):
+        for index in trial_clone_index_paths(identity, clone):
+            if not index.exists() and not index.is_symlink():
+                continue
+            try:
+                pointer = necessity_pointer_at(index, identity)
+                previous = read_state(Path(pointer["state_path"]))
+            except OSError as error:
+                raise StateError(
+                    "a registered clone's current execution cannot be read; "
+                    "trial admission stops") from error
+            if previous.get("schema_version") == NECESSITY_SCHEMA_VERSION \
+                    and previous["state"] != "accepted":
+                raise StateError(
+                    "complete the current parent-direct execution before admitting a trial")
 
 
 def trial_write_registry(root: Path, registry: dict[str, Any]) -> None:
@@ -8059,7 +8165,7 @@ def control_sync_execution(record: dict[str, Any], state: dict[str, Any]) -> dic
     work = state["current_work"]
     entry["event_count"] = state["journal"]["event_count"]
     entry["event_chain_digest"] = state["event_chain_digest"]
-    reservations = work.get("trial_reservations") or {"initial": 0, "correction": 0}
+    reservations = work["reservations"]
     entry["initial_reservations"] = reservations["initial"]
     entry["correction_reservations"] = reservations["correction"]
     entry["accepted_commit"] = work["accepted_commit"]
@@ -8364,6 +8470,11 @@ def trial_complete_pending_start(args: argparse.Namespace, *, root: Path, path: 
         entry = record["executions"].get(args.run_id)
         if entry is None or entry["pending_operation"] != pending:
             raise StateError("the pending trial start changed during its completion")
+        # The reservation predates this completion, so the cross-clone
+        # schema 8 check runs here as well: an execution another clone
+        # admitted before the reservation was recorded must not be
+        # joined by the trial this completion installs.
+        trial_require_no_active_execution_in_any_clone(record)
         if journal.exists() or journal.is_symlink():
             if journal.is_symlink() or not journal.is_file():
                 raise StateError("the interrupted trial journal is not a regular file")
@@ -8575,6 +8686,7 @@ def trial_init(args: argparse.Namespace, *, root: Path | None = None) -> None:
         previous = read_state(Path(pointer["state_path"]))
         if previous.get("schema_version") == NECESSITY_SCHEMA_VERSION and previous["state"] != "accepted":
             raise StateError("complete the current parent-direct execution before admitting a trial")
+    trial_require_no_active_execution_in_any_clone(control_record)
     state = {"schema_version": TRIAL_SCHEMA_VERSION, "run_id": args.run_id, "state": "active",
              "work_reference": record["work_reference"], "source_head": args.source_head,
              "implementation_mode": "candidate", "execution_policy": policy, "trial": binding,
@@ -8610,6 +8722,8 @@ def trial_init(args: argparse.Namespace, *, root: Path | None = None) -> None:
             if previous.get("schema_version") == NECESSITY_SCHEMA_VERSION \
                     and previous["state"] != "accepted":
                 raise StateError("complete the current parent-direct execution before admitting a trial")
+        _current_path, current_record = control_read_record(root)
+        trial_require_no_active_execution_in_any_clone(current_record)
         if path.exists() or path.is_symlink() or journal.exists() or journal.is_symlink():
             raise StateError("delegated-write trial destination already exists")
         trial_reserve_approval(root, binding["approval_id"], run_id=args.run_id,
@@ -9117,6 +9231,53 @@ def control_clone_mapping(root: Path, *, origin_observed: bool,
     }
 
 
+def control_reservation_carries(record_entry: dict[str, Any] | None,
+                                legacy_entry: dict[str, Any]) -> bool:
+    """Whether a control-record reservation carries a legacy entry.
+
+    The binding — the run identity, the state path and the genesis —
+    is fixed when the history is adopted and never changes afterwards,
+    so it must agree exactly. The closure flag is not part of the
+    binding: the legacy registry is never written again, so a trial
+    the record has since confirmed closed legitimately stands closed
+    in the record while its legacy entry still reads open. The
+    reverse never holds: a closure the legacy registry records must
+    stand closed in the record, or the record has lost a closure the
+    history adopted. This mirrors the confirmed read, which likewise
+    refuses a record reservation closed over a trial that is not
+    terminal, never the other way around.
+    """
+    if record_entry is None:
+        return False
+    return (record_entry["run_id"] == legacy_entry["run_id"]
+            and record_entry["state_path"] == legacy_entry["state_path"]
+            and record_entry["genesis_digest"] == legacy_entry["genesis_digest"]
+            and (record_entry["closed"] or not legacy_entry["closed"]))
+
+
+def control_closed_only_legacy_refusal(scope: str) -> StateError:
+    """The refusal for a legacy registry holding only closed trials.
+
+    Closed legacy history is adopted only as part of a formal
+    migration whose target is an unclosed trial; no path imports it
+    on its own. A registry whose trials are all closed therefore
+    leaves the clone outside the supported registration and
+    migration range, whether a control record already exists or none
+    exists yet — an absent record carries no reservations. The
+    refusal names that unsupported state instead of directing the
+    operator to a migration that cannot accept the history, and it
+    asks for the evidence to be preserved for recovery assessment.
+    """
+    return StateError(
+        "the legacy reservation registry holds only closed trial "
+        f"history for {scope}, and no execution control record "
+        "carries it; closed-only legacy history cannot be imported "
+        "by any current path — formal migration requires an "
+        "unclosed legacy trial. Preserve the legacy reservation "
+        "registry, the execution states and the journals, and report "
+        "the affected clone for recovery assessment")
+
+
 def execution_control_init(args: argparse.Namespace) -> None:
     """The dedicated initial registration of a repository's control record.
 
@@ -9126,7 +9287,11 @@ def execution_control_init(args: argparse.Namespace) -> None:
     cross-checked against the clone's origin whenever the clone has
     one, and maps this clone into the record. Running it again for an
     already mapped clone is a no-op; running it from another clone of
-    the same repository adds that clone's mapping.
+    the same repository adds that clone's mapping. A clone whose
+    legacy reservation registry holds only closed trials that no
+    record carries is outside the supported registration and
+    migration range: the registration refuses it without creating or
+    modifying the record.
     """
     root = repository_root()
     host = args.repository_host.lower()
@@ -9153,6 +9318,40 @@ def execution_control_init(args: argparse.Namespace) -> None:
                 raise StateError(
                     "an execution control record with a different repository "
                     "binding already exists")
+            # The legacy reservation registry beside this clone's
+            # current-execution index is the only record of trials
+            # this clone ran before the control record existed. The
+            # fresh-record path below refuses to register over it;
+            # adding this clone to an existing record needs the same
+            # protection, because a later start consults the control
+            # record alone: history left outside the record would let
+            # a consumed approval be reserved again and would let
+            # another execution start over an unclosed trial. History
+            # the formal migration already carried into the record
+            # passes: the comparison binds the reservation's identity,
+            # not its closure flag, because the legacy registry is
+            # never written again and a closure the record has since
+            # confirmed cannot appear in it. Anything else stops the
+            # registration and leaves the clone to the formal
+            # migration, which adopts the history — unless the
+            # registry holds only closed trials: the migration
+            # requires an unclosed target, so that history has no
+            # import path at all and the refusal names the
+            # unsupported state instead of directing the clone to a
+            # migration that cannot accept it.
+            legacy = trial_read_legacy_registry(root)
+            if any(not control_reservation_carries(
+                    record["reservations"].get(approval_id), entry)
+                   for approval_id, entry
+                   in legacy["reservations"].items()):
+                if all(entry["closed"]
+                       for entry in legacy["reservations"].values()):
+                    raise control_closed_only_legacy_refusal("this clone")
+                raise StateError(
+                    "the legacy reservation registry holds trial history "
+                    "for this clone that the execution control record "
+                    "does not carry; registering the clone would discard "
+                    "it — use the formal migration")
             if clone_id in record["clone_identities"]:
                 control_write_pointer(root, identity)
                 print(json.dumps({
@@ -9187,8 +9386,19 @@ def execution_control_init(args: argparse.Namespace) -> None:
         # again and an unclosed trial would lose the reservation that
         # keeps other executions from starting. A repository with
         # legacy trial history enters the control record only through
-        # the formal migration, which adopts the history.
-        if trial_read_legacy_registry(root)["reservations"]:
+        # the formal migration, which adopts the history — unless the
+        # registry holds only closed trials: the migration requires
+        # an unclosed target, so that history has no import path at
+        # all and the refusal names the unsupported state instead of
+        # directing the repository to a migration that cannot accept
+        # it. An absent record carries no reservations, so the
+        # closed-only exclusion applies here exactly as it does when
+        # a record already exists.
+        legacy = trial_read_legacy_registry(root)
+        if legacy["reservations"]:
+            if all(entry["closed"]
+                   for entry in legacy["reservations"].values()):
+                raise control_closed_only_legacy_refusal("this repository")
             raise StateError(
                 "the legacy reservation registry holds trial history for "
                 "this repository; initial registration would discard it — "
@@ -9383,15 +9593,28 @@ def execution_control_migrate(args: argparse.Namespace) -> None:
         fcntl.flock(state_lock.fileno(), fcntl.LOCK_EX)
         if record_file.exists():
             record = control_read_record_file(record_file)
-            if record["repository_identity"] != identity:
+            if (record["repository_identity"] != identity
+                    or record["repository_host"] != host
+                    or record["repository_id"] != args.repository_id
+                    or record["repository_full_name"] != full_name):
                 raise StateError(
                     "an execution control record with a different repository "
                     "binding already exists")
-            clone_id = necessity_common_identity(root)
+            clone_id, mapping = control_clone_mapping(
+                root, origin_observed=binding is not None,
+                full_name=full_name)
             if clone_id not in record["clone_identities"]:
-                raise StateError(
-                    "the migration clone is not registered in the existing "
-                    "control record; run the dedicated registration first")
+                # The dedicated registration refuses a clone whose
+                # legacy trial history the record does not carry, so
+                # such a clone can enter an existing record only
+                # through this migration. The migration maps the
+                # clone in the same record write that prepares the
+                # migration, and a prepared migration refuses every
+                # normal operation until it completes, so the clone
+                # is never observable as registered while its history
+                # is still outside the record: the mapping takes
+                # effect together with the history adopted here.
+                record["clone_identities"][clone_id] = mapping
             migration = next(
                 (item for item in record["migrations"]
                  if item["migration_id"] == migration_id), None)
@@ -9526,8 +9749,7 @@ def execution_control_migrate(args: argparse.Namespace) -> None:
                 history_header_raw = handle.readline(
                     NECESSITY_EVENT_MAX_BYTES + 1)
             history_info = os.stat(history_journal)
-            history_counts = history_work.get("trial_reservations") or {
-                "initial": 0, "correction": 0}
+            history_counts = history_work["reservations"]
             record["executions"][legacy_entry["run_id"]] = {
                 "schema_version": TRIAL_SCHEMA_VERSION,
                 "approval_id": approval_id,
@@ -9577,7 +9799,7 @@ def execution_control_migrate(args: argparse.Namespace) -> None:
         if replayed != state:
             raise StateError("trial state changed during migration")
         work = state["current_work"]
-        counts = work.get("trial_reservations") or {"initial": 0, "correction": 0}
+        counts = work["reservations"]
         journal_info = os.stat(journal)
         record["executions"][args.run_id] = {
             "schema_version": TRIAL_SCHEMA_VERSION,

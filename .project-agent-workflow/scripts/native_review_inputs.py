@@ -380,8 +380,9 @@ def _trial_current_inputs(controller: ModuleType, root: Path, path: Path, run_id
     """
     if lifecycle_state is not None:
         raise PreparationError("delegated-write trial review has no parent lifecycle state")
-    if purpose not in (None, "review"):
-        raise PreparationError("delegated-write trial native purpose is review only")
+    if purpose not in (None, "review", "diagnosis"):
+        raise PreparationError("delegated-write trial native purpose is review or diagnosis only")
+    kind = purpose or "review"
     refuse_git_effects(controller, root)
     policy = controller.necessity_policy("docs/agent/delegation-policy.json",
                                         controller.current_head(root), adopted=True)
@@ -413,14 +414,49 @@ def _trial_current_inputs(controller: ModuleType, root: Path, path: Path, run_id
                 raise PreparationError(
                     "current trial policy does not match operational adoption") from exc
         work = state["current_work"]
-        if (state["state"] != "active" or work["candidate"] is None or work["review"] is not None
+        if kind == "diagnosis":
+            # A diagnosis review is the one native review a latched
+            # diagnosis hold admits: the trial is still active with a
+            # received candidate, no attempt is open, no closure is
+            # recorded, the hold is latched and no diagnosis outcome
+            # is fixed yet. A recorded diagnosis that did not settle
+            # the failure (inconclusive or disputed) leaves the hold
+            # latched and the outcome empty, so the next diagnosis
+            # passes this same gate, exactly as the trial fold admits.
+            if (state["state"] != "active" or work["candidate"] is None
+                    or work["open_attempt"] is not None or work["closed"] is not None
+                    or not work["diagnosis_hold"] or work["diagnosis_outcome"] is not None):
+                raise PreparationError("trial phase cannot prepare a diagnosis review")
+        elif (state["state"] != "active" or work["candidate"] is None or work["review"] is not None
                 or work["open_attempt"] is not None or work["closed"] is not None
                 or work["diagnosis_hold"] or work["diagnosis_outcome"] is not None):
             raise PreparationError("trial phase cannot prepare a new review")
         target = work["candidate"]["diff_digest"]
         scope = list(work["candidate"]["paths"])
         refuse_git_effects(controller, root, scope)
-        yield controller, state, target, [], scope, "review"
+        yield controller, state, target, [], scope, kind
+
+
+def trial_diagnosis_link(state: dict[str, Any]) -> tuple[str, str]:
+    """The diagnosis binding a trial diagnosis dispatch fixes.
+
+    The first value identifies the recorded validation handoff whose
+    content failure latched the diagnosis hold. The second is the
+    basis receipt: the recorded diagnosis's receipt when one exists,
+    otherwise the pre-failure parent review's receipt, otherwise the
+    empty string. Both values come only from the folded trial state,
+    so a later diagnosis, whose basis differs, is a different effect.
+    """
+    work = state["current_work"]
+    handoff = work["validation_handoff"]
+    failed = handoff["event_digest"] if handoff is not None else ""
+    if work["diagnosis"] is not None:
+        basis = work["diagnosis"]["evidence"]["receipt_digest"]
+    elif work["review"] is not None:
+        basis = work["review"]["evidence"]["receipt_digest"]
+    else:
+        basis = ""
+    return failed, basis
 
 
 def report_references(controller: ModuleType, state: dict[str, Any], target: str,
@@ -1087,7 +1123,8 @@ def _prepare_trial(controller: ModuleType, state: dict[str, Any], target: str,
                    authoring_input: str | None, output_format: str,
                    previous_inputs: str | None, diff_locations: bool,
                    review_locations: bool, read_guidance: bool,
-                   diagnosis_observations: str | None) -> str:
+                   diagnosis_observations: str | None,
+                   purpose: str = "review") -> str:
     """Return the trial review instructions plus the unchanged trial packet.
 
     The trial packet is the exact packet the trial review receipt binds:
@@ -1158,8 +1195,20 @@ def _prepare_trial(controller: ModuleType, state: dict[str, Any], target: str,
              f"Source: {state['source_head']}; acceptance record: {trial['acceptance_path']}",
              f"Candidate worktree: {worktree}; candidate diff: {target}",
              f"Invariant: {record['invariant']}",
-             f"Acceptance condition: {record['acceptance']}",
-             "Write scope:"]
+             f"Acceptance condition: {record['acceptance']}"]
+    if purpose == "diagnosis":
+        # Only the prologue changes for a diagnosis: the packet, and
+        # therefore the receipt form, is the parent review's. The
+        # prologue names the failed validation handoff and its content
+        # classification so the reviewer diagnoses that exact failure;
+        # no reproduction evidence is bound at dispatch.
+        failed_handoff, _basis = trial_diagnosis_link(state)
+        lines.extend((
+            "Purpose: independent diagnosis of the retained validation failure, not product acceptance.",
+            f"Failed validation handoff event: {failed_handoff}",
+            "Failure classification: content",
+            "Explain the cause, counterexamples and uncertainty. The parent alone records the diagnosis through the existing controller."))
+    lines.append("Write scope:")
     lines.extend("- " + relative for relative in scope)
     lines.extend(("Missing originals, semantic sufficiency and provider/runtime provenance are never inferred.",
                   controller.REVIEW_VERDICT_INSTRUCTIONS.rstrip(),
@@ -1209,7 +1258,7 @@ def prepare(*, state_path: str, run_id: str, lifecycle_state: str | None,
                 authoring_input=authoring_input, output_format=output_format,
                 previous_inputs=previous_inputs, diff_locations=diff_locations,
                 review_locations=review_locations, read_guidance=read_guidance,
-                diagnosis_observations=diagnosis_observations)
+                diagnosis_observations=diagnosis_observations, purpose=kind)
         if reviewer_session_digest is not None or candidate_worktree is not None:
             raise PreparationError("trial review inputs require a delegated-write trial execution")
         if diagnosis_observations is not None and kind != "diagnosis":
