@@ -1188,6 +1188,19 @@ def _prepare_trial(controller: ModuleType, state: dict[str, Any], target: str,
     packet = {"run_id": state["run_id"], "approval_id": trial["approval_id"],
               "attempt_id": candidate["attempt_id"], "candidate_diff_digest": target,
               "reviewer_session_digest": reviewer_session_digest}
+    if purpose == "diagnosis":
+        # A diagnosis packet binds the diagnosis purpose, the exact
+        # failed validation handoff and the basis receipt into the
+        # packet itself, so the packet digest — and therefore the
+        # receipt and the manifest's turn-zero observation of the
+        # packet — covers the binding: a review collected for the
+        # ordinary purpose, whose packet carries none of these
+        # fields, can never be recorded as a diagnosis of this
+        # failure. No reproduction evidence is bound at dispatch.
+        failed_handoff, basis = trial_diagnosis_link(state)
+        packet.update({"purpose": "diagnosis",
+                       "failed_handoff_digest": failed_handoff,
+                       "basis_receipt_digest": basis})
     lines = ["Read-only preparation; formatting is not a review, receipt, execution permission or acceptance.",
              "Independently review the exact delegated-write trial candidate described below.",
              "Read the committed acceptance record and the complete exact candidate diff directly; do not replace them with this prologue.",
@@ -1197,12 +1210,9 @@ def _prepare_trial(controller: ModuleType, state: dict[str, Any], target: str,
              f"Invariant: {record['invariant']}",
              f"Acceptance condition: {record['acceptance']}"]
     if purpose == "diagnosis":
-        # Only the prologue changes for a diagnosis: the packet, and
-        # therefore the receipt form, is the parent review's. The
-        # prologue names the failed validation handoff and its content
-        # classification so the reviewer diagnoses that exact failure;
-        # no reproduction evidence is bound at dispatch.
-        failed_handoff, _basis = trial_diagnosis_link(state)
+        # The prologue names the failed validation handoff and its
+        # content classification so the reviewer diagnoses that
+        # exact failure.
         lines.extend((
             "Purpose: independent diagnosis of the retained validation failure, not product acceptance.",
             f"Failed validation handoff event: {failed_handoff}",

@@ -7259,6 +7259,23 @@ TRIAL_REVIEW_PACKET_KEYS = (
     "run_id", "approval_id", "attempt_id", "candidate_diff_digest",
     "reviewer_session_digest",
 )
+# A diagnosis review's packet carries three further fields binding it
+# to the diagnosis purpose, to the exact validation handoff whose
+# content failure latched the diagnosis hold, and to the basis receipt
+# the diagnosis dispatch chained from. The packet digest covers those
+# fields, so a receipt issued for an ordinary review — whose packet
+# carries none of them — can never be presented as a diagnosis, and a
+# diagnosis receipt names the exact failure it diagnosed.
+TRIAL_DIAGNOSIS_PACKET_KEYS = TRIAL_REVIEW_PACKET_KEYS + (
+    "purpose", "failed_handoff_digest", "basis_receipt_digest",
+)
+TRIAL_DIAGNOSIS_RECEIPT_KEYS = TRIAL_REVIEW_RECEIPT_KEYS | {
+    "purpose", "failed_handoff_digest", "basis_receipt_digest",
+}
+TRIAL_DIAGNOSIS_EVIDENCE_KEYS = {
+    "handoff_digest", "receipt_digest", "reproduction_digest",
+    "diagnosis_result", "classification", "invariant_affected",
+}
 
 # The one validation-authority rule the adopted controller implements
 # for delegated-write trials. The protected range comes from the
@@ -7709,9 +7726,24 @@ def trial_fold(state: dict[str, Any], event: dict[str, Any]) -> None:
         # again until a fresh ready decision follows this handoff.
         work["ready_to_apply"] = False
     elif kind == "failure_diagnosis":
-        cloud_exact(evidence, {"handoff_digest", "receipt_digest", "reproduction_digest",
-                               "diagnosis_result", "classification", "invariant_affected"},
-                    "trial failure diagnosis")
+        # The evidence either carries the basis receipt digest the
+        # diagnosis packet bound, or — for a diagnosis recorded
+        # before that binding existed — carries no basis field at
+        # all; the earlier shape folds exactly as it did when it was
+        # recorded, so a retained history replays unchanged. When
+        # the field is present the fold verifies it against the
+        # basis the folded work records at this point, which is the
+        # same value the recording checked the receipt's packet
+        # against, so replay re-verifies the diagnosis binding.
+        if set(evidence) == TRIAL_DIAGNOSIS_EVIDENCE_KEYS | {"basis_receipt_digest"}:
+            require_digest(evidence["basis_receipt_digest"],
+                           "trial diagnosis basis receipt", allow_empty=True)
+            if evidence["basis_receipt_digest"] != trial_diagnosis_basis_digest(work):
+                raise StateError(
+                    "trial diagnosis does not bind the diagnosis basis receipt")
+        else:
+            cloud_exact(evidence, TRIAL_DIAGNOSIS_EVIDENCE_KEYS,
+                        "trial failure diagnosis")
         if not work["diagnosis_hold"] or work["validation_handoff"] is None:
             raise StateError("trial diagnosis requires a latched content failure")
         if work["closed"] is not None:
@@ -8228,6 +8260,49 @@ def control_accepted_run(root: Path, accepted_commit: str) -> str | None:
     return matches[0] if matches else None
 
 
+def trial_prefix_matches_stored(prefix: dict[str, Any] | None,
+                                stored: dict[str, Any]) -> bool:
+    """Whether a replayed journal prefix matches the retained projection.
+
+    The comparison is exact, with one bounded exception for the shape a
+    projection published before the diagnosis receipt accumulation
+    (Issue #268) took: that projection's current diagnosis reference
+    carries no ``prior_receipt_digests``, while replaying its journal
+    under the current fold adds the accumulated earlier receipts. The
+    exception applies only when the stored reference lacks the key,
+    the replayed reference carries a nonempty list of digests under
+    it, and removing that one key from a copy of the replayed prefix
+    makes the two projections identical as canonical bytes — so a
+    stored value of any other shape, a difference anywhere else, and
+    type differences the Python equality would hide all still refuse.
+    The stored projection itself is never modified here: the state a
+    successful read returns is the replayed one, accumulation
+    included, so the consumed-receipt check keeps its full set and
+    the next append publishes the current shape.
+    """
+    if prefix is None:
+        return False
+    if necessity_bytes(prefix) == necessity_bytes(stored):
+        return True
+    replayed = prefix["current_work"].get("diagnosis")
+    retained = stored["current_work"].get("diagnosis")
+    if not isinstance(replayed, dict) or not isinstance(retained, dict):
+        return False
+    if "prior_receipt_digests" in retained:
+        return False
+    accumulated = replayed.get("prior_receipt_digests")
+    if not isinstance(accumulated, list) or not accumulated:
+        return False
+    try:
+        for item in accumulated:
+            require_digest(item, "trial diagnosis prior receipt")
+    except StateError:
+        return False
+    adjusted = json.loads(json.dumps(prefix))
+    del adjusted["current_work"]["diagnosis"]["prior_receipt_digests"]
+    return necessity_bytes(adjusted) == necessity_bytes(stored)
+
+
 def trial_publish(path: Path, state: dict[str, Any]) -> None:
     trial_projection(state)
     raw = necessity_bytes(state)
@@ -8238,7 +8313,8 @@ def trial_publish(path: Path, state: dict[str, Any]) -> None:
 
 def trial_read_state(path: Path, stored: dict[str, Any], *, root: Path | None = None,
                      pending_event_id: str | None = None,
-                     published_may_be_missing: bool = False) -> tuple[dict[str, Any], str]:
+                     published_may_be_missing: bool = False,
+                     snapshot_event_count: int | None = None) -> tuple[dict[str, Any], str]:
     trial_projection(stored)
     journal_path = Path(stored["journal"]["path"])
     if (str(journal_path) != str(path.with_name(path.name + ".events.jsonl").absolute())
@@ -8266,6 +8342,19 @@ def trial_read_state(path: Path, stored: dict[str, Any], *, root: Path | None = 
                         | {"store_id": state["journal"]["store_id"]})):
                 raise StateError("trial journal genesis differs from its bound execution")
             published = stored["journal"]["event_count"]
+            # The snapshot position is bounded by the journal this
+            # read actually replays, not by the published count: an
+            # append interrupted before publication leaves the
+            # journal ahead of the published state, and a confirmed
+            # position may sit in that ahead part. Reachability
+            # during the replay below is what refuses a position
+            # outside the journal.
+            if snapshot_event_count is not None and (
+                    not isinstance(snapshot_event_count, int)
+                    or isinstance(snapshot_event_count, bool)
+                    or snapshot_event_count < 0):
+                raise StateError("trial journal snapshot position is outside the journal")
+            snapshot = json.loads(json.dumps(state)) if snapshot_event_count == 0 else None
             prefix = json.loads(json.dumps(state)) if published == 0 else None
             record_directory = journal_path.with_name(journal_path.name + ".records")
             reject_symlink_ancestors(record_directory, include_target=True)
@@ -8286,9 +8375,11 @@ def trial_read_state(path: Path, stored: dict[str, Any], *, root: Path | None = 
                     raise StateError("trial event identity was replayed or replaced")
                 record_keys.add(key)
                 trial_fold(state, event)
+                if state["journal"]["event_count"] == snapshot_event_count:
+                    snapshot = json.loads(json.dumps(state))
                 if state["journal"]["event_count"] == published:
                     prefix = json.loads(json.dumps(state))
-            if prefix != stored:
+            if not trial_prefix_matches_stored(prefix, stored):
                 raise StateError("trial projection diverged from its retained journal prefix")
             extras = {item.name for item in record_directory.iterdir()} - record_keys
             if extras:
@@ -8332,6 +8423,10 @@ def trial_read_state(path: Path, stored: dict[str, Any], *, root: Path | None = 
         raise StateError("trial projection changed while being read")
     if root is not None:
         control_confirm_trial_position(root, path, state, header_raw=first)
+    if snapshot_event_count is not None:
+        if snapshot is None:
+            raise StateError("trial journal snapshot position was not reached")
+        state = snapshot
     evidence_digest = canonical_digest({"genesis": state["genesis_digest"],
                                       "leaf": state["event_chain_digest"]})
     return state, evidence_digest
@@ -8771,12 +8866,36 @@ def trial_init(args: argparse.Namespace, *, root: Path | None = None) -> None:
                                       journal_info=metadata)
 
 
+def trial_diagnosis_basis_digest(work: dict[str, Any]) -> str:
+    """The basis receipt a trial diagnosis chains from, as the folded
+    work records it: the recorded diagnosis's receipt when one exists,
+    otherwise the recorded parent review's receipt, otherwise the
+    empty string. Dispatch, preparation and recording all derive the
+    basis from this one definition, so the value a diagnosis packet
+    binds is the value the recording checks it against."""
+    if work["diagnosis"] is not None:
+        return work["diagnosis"]["evidence"]["receipt_digest"]
+    if work["review"] is not None:
+        return work["review"]["evidence"]["receipt_digest"]
+    return ""
+
+
 def validate_trial_review_receipt(value: Any, state: dict[str, Any]) -> dict[str, Any]:
     """Validate the actual trial review receipt the parent read from
     disk: it must bind this trial, the current candidate and the
     reviewer session, and its packet digest must cover those bindings,
-    mirroring the schema 8 review receipt's self-consistency rules."""
-    receipt = cloud_exact(value, TRIAL_REVIEW_RECEIPT_KEYS, "trial review receipt")
+    mirroring the schema 8 review receipt's self-consistency rules.
+    A receipt whose packet carries the diagnosis binding must in
+    addition name the diagnosis purpose, the exact failed handoff the
+    trial's diagnosis hold is latched on, and the basis receipt the
+    diagnosis chained from, each as the folded state records them."""
+    if isinstance(value, dict) and set(value) == TRIAL_DIAGNOSIS_RECEIPT_KEYS:
+        receipt = cloud_exact(value, TRIAL_DIAGNOSIS_RECEIPT_KEYS,
+                              "trial diagnosis review receipt")
+        packet_keys = TRIAL_DIAGNOSIS_PACKET_KEYS
+    else:
+        receipt = cloud_exact(value, TRIAL_REVIEW_RECEIPT_KEYS, "trial review receipt")
+        packet_keys = TRIAL_REVIEW_PACKET_KEYS
     if type(receipt["schema_version"]) is not int or receipt["schema_version"] != 1:
         raise StateError("trial review receipt schema is unsupported")
     candidate = state["current_work"]["candidate"]
@@ -8795,7 +8914,21 @@ def validate_trial_review_receipt(value: Any, state: dict[str, Any]) -> dict[str
         require_digest(receipt[field], field)
     if type(receipt["inherited_turns"]) is not int or receipt["inherited_turns"] != 0:
         raise StateError("trial review requires observed turn-zero inheritance")
-    packet = {key: receipt[key] for key in TRIAL_REVIEW_PACKET_KEYS}
+    if packet_keys is TRIAL_DIAGNOSIS_PACKET_KEYS:
+        if receipt["purpose"] != "diagnosis":
+            raise StateError("trial diagnosis receipt does not bind the diagnosis purpose")
+        require_digest(receipt["failed_handoff_digest"], "trial diagnosis failed handoff")
+        require_digest(receipt["basis_receipt_digest"], "trial diagnosis basis receipt",
+                       allow_empty=True)
+        work = state["current_work"]
+        handoff = work["validation_handoff"]
+        if handoff is None or receipt["failed_handoff_digest"] != handoff["event_digest"]:
+            raise StateError(
+                "trial diagnosis receipt does not bind the recorded failing handoff")
+        if receipt["basis_receipt_digest"] != trial_diagnosis_basis_digest(work):
+            raise StateError(
+                "trial diagnosis receipt does not bind the diagnosis basis receipt")
+    packet = {key: receipt[key] for key in packet_keys}
     if canonical_digest(packet) != receipt["packet_digest"]:
         raise StateError("trial review packet digest mismatch")
     return receipt
@@ -8909,6 +9042,22 @@ def trial_operation(args: argparse.Namespace, *, root: Path | None = None) -> No
                 raise StateError(
                     "the pending operation payload does not bind the "
                     "pending operation")
+            # The retry must carry the pending operation's own
+            # content, whether or not its append already landed: a
+            # request with different evidence or a different target
+            # digest is refused here, before either resolution branch,
+            # so a landed append is never confirmed against content
+            # the journal does not carry.
+            request_evidence = cloud_json(necessity_private_read(
+                necessity_private_destination(
+                    str(Path(args.evidence_file).absolute()),
+                    "trial event evidence")))
+            if request_evidence != saved_event.get("evidence") \
+                    or (getattr(args, "target_digest", "") or "") \
+                    != saved_event.get("target_digest"):
+                raise StateError(
+                    "the retried operation carries different content "
+                    "from the pending operation")
             landed = (
                 state["journal"]["event_count"] == pending["expected_event_count"]
                 and state["event_chain_digest"]
@@ -8939,16 +9088,6 @@ def trial_operation(args: argparse.Namespace, *, root: Path | None = None) -> No
                     raise StateError(
                         "the pending operation payload does not continue "
                         "the trial journal")
-                request_evidence = cloud_json(necessity_private_read(
-                    necessity_private_destination(
-                        str(Path(args.evidence_file).absolute()),
-                        "trial event evidence")))
-                if request_evidence != saved_event.get("evidence") \
-                        or (getattr(args, "target_digest", "") or "") \
-                        != saved_event.get("target_digest"):
-                    raise StateError(
-                        "the retried operation carries different content "
-                        "from the pending operation")
                 resume_event = saved_event
                 # The pending marker stays in the control record
                 # until the resumed append below has landed and the
@@ -9036,6 +9175,9 @@ def trial_operation(args: argparse.Namespace, *, root: Path | None = None) -> No
             receipt = validate_trial_review_receipt(
                 read_bounded_json(Path(receipt_file), "trial review receipt",
                                   outside_repository=True), state)
+            if "purpose" in receipt:
+                raise StateError("trial parent review requires the plain review receipt; "
+                                 "a diagnosis-bound receipt records no parent review")
             manifest = Path(manifest_file)
             manifest_digest = review_route_manifest_digest(manifest)
             review_turn_zero_from_manifest(manifest, receipt["reviewer_session_digest"],
@@ -9059,11 +9201,16 @@ def trial_operation(args: argparse.Namespace, *, root: Path | None = None) -> No
             # manifest's turn-zero observation must carry the
             # receipt's packet, and the receipt digest the event
             # evidence claims must be the receipt document's own
-            # canonical digest. A digest-shaped string alone, or the
-            # pre-failure parent review's own receipt, releases
-            # nothing: the fold also refuses a receipt digest equal
-            # to the recorded parent review's or an earlier
-            # diagnosis's.
+            # canonical digest. The receipt's packet must also bind
+            # the diagnosis purpose, the failed handoff and the basis
+            # receipt, and the event evidence must reproduce the
+            # handoff and basis digests the packet binds, so an
+            # ordinary review receipt collected before the failure —
+            # or the pre-failure parent review's own receipt —
+            # releases nothing: the fold also refuses a receipt digest
+            # equal to the recorded parent review's or an earlier
+            # diagnosis's, and verifies the basis digest the evidence
+            # carries against the folded basis.
             receipt_file = getattr(args, "review_receipt", None)
             manifest_file = getattr(args, "review_resource_manifest", None)
             if not receipt_file or not manifest_file:
@@ -9072,13 +9219,21 @@ def trial_operation(args: argparse.Namespace, *, root: Path | None = None) -> No
             receipt = validate_trial_review_receipt(
                 read_bounded_json(Path(receipt_file), "trial diagnosis review receipt",
                                   outside_repository=True), state)
+            if "purpose" not in receipt:
+                raise StateError("trial failure diagnosis requires a receipt whose packet "
+                                 "binds the diagnosis purpose and the failed handoff; "
+                                 "an ordinary review receipt records no diagnosis")
             manifest = Path(manifest_file)
             manifest_digest = review_route_manifest_digest(manifest)
             review_turn_zero_from_manifest(manifest, receipt["reviewer_session_digest"],
                                            receipt["packet_digest"],
                                            receipt["inheritance_evidence_digest"])
             if (review_route_manifest_digest(manifest) != manifest_digest
-                    or evidence.get("receipt_digest") != canonical_digest(receipt)):
+                    or evidence.get("receipt_digest") != canonical_digest(receipt)
+                    or evidence.get("handoff_digest")
+                    != receipt["failed_handoff_digest"]
+                    or evidence.get("basis_receipt_digest")
+                    != receipt["basis_receipt_digest"]):
                 raise StateError("trial diagnosis evidence disagrees with the actual "
                                  "independent review receipt or manifest")
         if args.event_type == "implementation_accepted":
@@ -9523,8 +9678,21 @@ def execution_control_migrate(args: argparse.Namespace) -> None:
     layer 1 alone, binds the operator's cross-check evidence, repairs
     the state folder permissions, restores and verifies the candidate
     worktree, and only then fixes the execution's confirmed position
-    into the record. Re-running it after completion reports the
-    completed migration; a prepared migration resumes.
+    into the record. When the trial holds a received candidate, naming
+    the candidate worktree and verifying the candidate are conditions
+    of completion: omitting the worktree stops the migration at the
+    prepared stage instead of completing it unverified. Re-running it
+    after completion reports the completed migration, except that a
+    migration completed without verifying a candidate already
+    received at the position it confirmed — possible only under the
+    earlier form — is not reported as completed until the worktree
+    is named and that candidate verifies, which the re-run then
+    records; a prepared migration resumes. Whether the completed
+    migration still owes that verification is judged at its saved
+    confirmed position, never from the trial's later state: a
+    candidate received after that position is handled by the
+    trial's ordinary verification path and is never written back
+    into the migration record.
     """
     root = repository_root()
     path = necessity_private_destination(
@@ -9639,6 +9807,50 @@ def execution_control_migrate(args: argparse.Namespace) -> None:
             existing = record["executions"].get(args.run_id)
             if existing is not None:
                 if migration is not None and migration["stage"] == "completed":
+                    confirmed = migration["confirmed"]
+                    if confirmed is None:
+                        raise StateError(
+                            "the completed migration records no confirmed "
+                            "trial position")
+                    migration_state, _evidence = trial_read_state(
+                        path, stored,
+                        snapshot_event_count=confirmed["event_count"])
+                    if migration_state["event_chain_digest"] \
+                            != confirmed["event_chain_digest"]:
+                        raise StateError(
+                            "the completed migration's confirmed trial "
+                            "position does not match the trial journal")
+                    if migration_state["current_work"]["candidate"] is not None \
+                            and migration["candidate"] is None:
+                        # A migration completed under the earlier form
+                        # could leave unverified a candidate that had
+                        # already been received when the migration
+                        # completed: its record names no verified
+                        # candidate even though the trial held one at
+                        # the position the migration confirmed.
+                        # Reporting it as completed would keep that
+                        # candidate beyond verification forever, so
+                        # the re-run must restore and verify the
+                        # candidate as of that position now and record
+                        # the result before the completed report is
+                        # made. A candidate received only after that
+                        # position is not the migration's to verify:
+                        # it belongs to the trial's ordinary
+                        # verification path, and the re-run leaves the
+                        # migration record untouched for it.
+                        if not args.candidate_worktree:
+                            raise StateError(
+                                "the completed migration did not verify "
+                                "the candidate received by its confirmed "
+                                "position; re-run with "
+                                "--candidate-worktree so the candidate "
+                                "is restored and verified")
+                        migration["candidate"] = migrate_restore_candidate(
+                            root, migration_state,
+                            Path(args.candidate_worktree),
+                            Path(args.candidate_diff)
+                            if args.candidate_diff else None)
+                        control_write_record(record_file, record)
                     control_write_pointer(root, identity)
                     print(json.dumps({
                         "schema_version": 1,
@@ -9809,10 +10021,21 @@ def execution_control_migrate(args: argparse.Namespace) -> None:
                 "uid": after.st_uid, "device": after.st_dev,
                 "inode": after.st_ino,
             })
+        if state["current_work"]["candidate"] is not None \
+                and not args.candidate_worktree:
+            raise StateError(
+                "migration requires --candidate-worktree when the trial "
+                "holds a received candidate; the candidate must be "
+                "restored and verified before the migration can complete")
         if args.candidate_worktree:
             migration["candidate"] = migrate_restore_candidate(
                 root, state, Path(args.candidate_worktree),
                 Path(args.candidate_diff) if args.candidate_diff else None)
+        if state["current_work"]["candidate"] is not None \
+                and migration["candidate"] is None:
+            raise StateError(
+                "migration cannot complete while the trial's received "
+                "candidate is unverified")
         replayed, _evidence = trial_read_state(path, stored)
         if replayed != state:
             raise StateError("trial state changed during migration")

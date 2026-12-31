@@ -943,6 +943,20 @@ def collect(args: Any, inputs: Any) -> int:
                 diagnosis = record["trial"].get("diagnosis")
                 if not isinstance(diagnosis, dict):
                     raise ExecutionError("trial diagnosis process has no saved diagnosis binding")
+                # The packet the reviewer actually received must carry
+                # the diagnosis binding the dispatch record saved: the
+                # diagnosis purpose, the failed handoff and the basis
+                # receipt. A packet without them is an ordinary review
+                # packet, and its receipt records no diagnosis however
+                # fresh it is.
+                if (packet.get("purpose") != "diagnosis"
+                        or packet.get("failed_handoff_digest")
+                        != diagnosis["failed_handoff_digest"]
+                        or packet.get("basis_receipt_digest")
+                        != diagnosis["basis_receipt_digest"]):
+                    raise ExecutionError(
+                        "trial diagnosis packet does not bind the saved diagnosis purpose, "
+                        "failed handoff and basis receipt")
                 # The diagnosis evidence file carries only the event
                 # fields collection can fill: the failure_diagnosis
                 # event evidence is exact-shaped, so a file that also
@@ -953,7 +967,8 @@ def collect(args: Any, inputs: Any) -> int:
                 # diagnosis work and are written to a separate file
                 # that is never recorded as event evidence.
                 evidence = {"handoff_digest": diagnosis["failed_handoff_digest"],
-                            "receipt_digest": receipt_digest}
+                            "receipt_digest": receipt_digest,
+                            "basis_receipt_digest": diagnosis["basis_receipt_digest"]}
                 evidence_name = "trial-diagnosis-evidence.json"
                 collection = {"manifest_digest": manifest_digest,
                               "finding_severities": list(findings)}
